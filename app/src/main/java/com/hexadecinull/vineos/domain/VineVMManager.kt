@@ -1,14 +1,19 @@
 package com.hexadecinull.vineos.domain
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.view.Display
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import com.hexadecinull.vineos.BuildConfig
 import com.hexadecinull.vineos.data.models.AbiCompat
 import com.hexadecinull.vineos.data.models.GuestResolution
 import com.hexadecinull.vineos.data.models.ROMImage
+import com.hexadecinull.vineos.data.models.ScreenFit
 import com.hexadecinull.vineos.data.models.VMInstance
 import com.hexadecinull.vineos.data.models.VMStatus
 import com.hexadecinull.vineos.data.repository.AppPreferences
@@ -70,6 +75,7 @@ class VineVMManager @Inject constructor(
     private val snapshotEventFlow = MutableSharedFlow<SnapshotEvent>(extraBufferCapacity = 16)
     private var idleJob: Job? = null
     private var serviceCount = 0
+    private val battery = MutableStateFlow<HostBattery?>(null)
 
     val hostAbis: List<String> = Build.SUPPORTED_ABIS.toList()
     val hostSupports32bit: Boolean by lazy { VineRuntime.isLoaded && VineRuntime.hostSupportsAArch32() }
@@ -95,6 +101,17 @@ class VineVMManager @Inject constructor(
         scope.launch { for ((id, status) in persistQueue) runCatching { instanceRepo.updateStatus(id, status) } }
         scope.launch { helper.events.collect { onHelperEvent(it, rootless = false) } }
         scope.launch { rootlessHelper.events.collect { onHelperEvent(it, rootless = true) } }
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    battery.value = HostBattery.from(intent)
+                }
+            }
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        scope.launch {
+            battery.collect { for ((id, flow) in statusFlows) if (flow.value == VMStatus.RUNNING) sendBattery(id) }
+        }
     }
 
     // System-as-root images (Waydroid, no ramdisk) boot on the rootless engine, the others need root
@@ -162,6 +179,7 @@ class VineVMManager @Inject constructor(
             "width=${plan.width}",
             "height=${plan.height}",
             "dpi=${plan.dpi}",
+            "status_bar=${statusBarHeight(screenW, screenH, plan)}",
             "refresh=${instance.refreshHz}",
             "network=${if (prefs.guestNetwork.first()) "nat" else "none"}",
             "graphics=${if (prefs.gpuAcceleration.first()) "gfxstream" else "cpu"}",
@@ -398,6 +416,12 @@ class VineVMManager @Inject constructor(
         flow.value = status
         persistQueue.trySend(instanceId to status)
         refreshService()
+        if (status == VMStatus.RUNNING) scope.launch { sendBattery(instanceId) }
+    }
+
+    private suspend fun sendBattery(instanceId: String) {
+        val command = battery.value?.guestCommand() ?: return
+        if (isRootless(instanceId)) rootlessHelper.request("exec", instanceId, "5000", "sh", "-c", command)
     }
 
     private fun activeCount(): Int = statusFlows.values.count { it.value in ACTIVE }
@@ -432,6 +456,21 @@ class VineVMManager @Inject constructor(
     }
 
     // Real size of the screen including the system bars, which is what the guest should fill
+    // Only for a guest that fills the screen: others don't reach the camera
+    private suspend fun statusBarHeight(screenW: Int, screenH: Int, plan: DisplayPlan): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        if (prefs.screenFit.first() != ScreenFit.FILL || prefs.avoidCutout.first()) return 0
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val cutout = display?.cutout ?: return 0
+        val top = cutout.boundingRectTop
+        if (!top.isEmpty) return DisplayPlanner.statusBarHeight(top.width(), top.bottom, screenW, screenH, plan)
+        // The phone lies on its side
+        val left = cutout.boundingRectLeft
+        if (!left.isEmpty) return DisplayPlanner.statusBarHeight(left.height(), left.right, screenW, screenH, plan)
+        val right = cutout.boundingRectRight
+        return DisplayPlanner.statusBarHeight(right.height(), right.width(), screenW, screenH, plan)
+    }
+
     private fun deviceScreenSize(): Pair<Int, Int> {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

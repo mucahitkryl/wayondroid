@@ -729,6 +729,71 @@ static long handle_tcsets2_fallback(long fd, unsigned int cmd, long arg)
 	                (long)legacy, (long)buf, 0, 0, 0);
 }
 
+/* linux/sync_file.h */
+#define TAWC_SYNC_IOC_MERGE  0xC0303E03U  /* _IOWR('>', 3, struct sync_merge_data) */
+struct tawc_sync_merge { char name[32]; int fd2; int fence; unsigned flags, pad; };
+
+static int is_eventfd(int fd)
+{
+	static const char want[] = "anon_inode:[eventfd]";
+	char path[32] = "/proc/self/fd/", target[sizeof want];
+	char digits[12];
+	int n = 0, at = 14;
+	if (fd < 0) return 0;
+	do digits[n++] = (char)('0' + fd % 10); while ((fd /= 10));
+	while (n) path[at++] = digits[--n];
+	path[at] = 0;
+	long len = TAWC_RAW(TAWC_SYS_readlinkat, AT_FDCWD, (long)path,
+	                    (long)target, sizeof target, 0, 0);
+	if (len != (long)sizeof want - 1) return 0;
+	for (long i = 0; i < len; i++) if (target[i] != want[i]) return 0;
+	return 1;
+}
+
+/* Waits up to `ms` for a fence: 1 signalled, 0 not, or an error */
+static long fence_wait(int fd, long ms)
+{
+	struct { int fd; short events, revents; } p = { fd, 1 /* POLLIN */, 0 };
+	struct { long tv_sec; long tv_nsec; } ts = { ms / 1000, ms % 1000 * 1000000L };
+	long rv;
+	/* The kernel leaves the remaining time in ts */
+	do rv = TAWC_RAW(TAWC_SYS_ppoll, (long)&p, 1, (long)&ts, 0, 0, 0);
+	while (rv == TAWC_EINTR);
+	if (rv > 0 && (p.revents & 0x20 /* POLLNVAL */)) return TAWC_EBADF;
+	return rv;
+}
+
+/* The guest's GPU driver hands out eventfds as fences. They work wherever
+ * a fence is only polled, but the kernel merges nothing else than its own
+ * sync files. Without this libui dropped such fences, and apps drew into
+ * buffers the compositor still read. A merged fence is the one that
+ * signals last: with neither signalled yet, that is known only after
+ * waiting for one, as long as libsync's users wait at most. */
+static long merge_eventfds(int fd, long arg)
+{
+	struct tawc_sync_merge d;
+	if (tawc_copy_from_guest(&d, sizeof d, (const void *)(uintptr_t)arg) < 0) return TAWC_EFAULT;
+	int last = d.fd2;
+	if (d.fd2 != fd) {
+		long second = fence_wait(d.fd2, 0);
+		if (second < 0) return second;
+		if (second) {
+			last = fd;
+		} else {
+			long first = fence_wait(fd, 3000);
+			if (first < 0) return first;
+		}
+	}
+	long dup = TAWC_RAW(TAWC_SYS_fcntl, last, 1030 /* F_DUPFD_CLOEXEC */, 0, 0, 0, 0);
+	if (dup < 0) return dup;
+	d.fence = (int)dup;
+	if (tawc_copy_to_guest((void *)(uintptr_t)arg, &d, sizeof d) < 0) {
+		TAWC_RAW(TAWC_SYS_close, dup, 0, 0, 0, 0, 0);
+		return TAWC_EFAULT;
+	}
+	return 0;
+}
+
 static long handle_ioctl(const tawcroot_syscall_args *args, ucontext_t *uc)
 {
 	long fd  = args->a;
@@ -754,6 +819,13 @@ static long handle_ioctl(const tawcroot_syscall_args *args, ucontext_t *uc)
 		if (cmd == TAWC_TCGETS2)
 			return handle_tcgets2_fallback(fd, arg);
 		return handle_tcsets2_fallback(fd, cmd, arg);
+	}
+	if (cmd == TAWC_SYNC_IOC_MERGE) {
+		long rv = TAWC_RAW(TAWC_SYS_ioctl, fd, (long)cmd, arg, 0, 0, 0);
+		if (rv != TAWC_ENOTTY && rv != TAWC_EACCES && rv != TAWC_ENOENT) return rv;
+		struct tawc_sync_merge d;
+		if (tawc_copy_from_guest(&d, sizeof d, (const void *)(uintptr_t)arg) < 0) return rv;
+		return is_eventfd((int)fd) || is_eventfd(d.fd2) ? merge_eventfds((int)fd, arg) : rv;
 	}
 	return TAWC_RAW(TAWC_SYS_ioctl, fd, args->b, arg,
 	                args->d, args->e, args->f);

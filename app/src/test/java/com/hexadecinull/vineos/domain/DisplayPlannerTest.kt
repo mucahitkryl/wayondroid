@@ -3,6 +3,7 @@ package com.hexadecinull.vineos.domain
 import com.google.common.truth.Truth.assertThat
 import com.hexadecinull.vineos.data.models.GuestResolution
 import com.hexadecinull.vineos.data.models.ScreenFit
+import kotlin.math.roundToInt
 import org.junit.Test
 
 class DisplayPlannerTest {
@@ -71,5 +72,19 @@ class DisplayPlannerTest {
         val plan = DisplayPlanner.plan(0, 0, ScreenFit.FILL, GuestResolution.BALANCED)
         assertThat(plan.width).isAtLeast(240)
         assertThat(plan.height).isAtLeast(240)
+    }
+
+    @Test
+    fun `the status bar is centred on a camera hole`() {
+        // A Galaxy S22: the hole's middle is 53 px down
+        val plan = DisplayPlanner.plan(1080, 2340, ScreenFit.FILL, GuestResolution.BALANCED)
+        assertThat(DisplayPlanner.statusBarHeight(56, 81, 1080, 2340, plan)).isEqualTo((106.0 * plan.width / 1080).roundToInt())
+    }
+
+    @Test
+    fun `no cutout or a shallow one leaves the status bar alone`() {
+        val plan = DisplayPlanner.plan(1080, 2340, ScreenFit.FILL, GuestResolution.BALANCED)
+        assertThat(DisplayPlanner.statusBarHeight(0, 0, 1080, 2340, plan)).isEqualTo(0)
+        assertThat(DisplayPlanner.statusBarHeight(600, 60, 1080, 2340, plan)).isEqualTo(0)
     }
 }

@@ -34,6 +34,7 @@
 # define TAWC_SYS_fstat          80
 # define TAWC_SYS_statx         291
 # define TAWC_SYS_fcntl          25
+# define TAWC_SYS_ppoll          73
 # define TAWC_SYS_mmap          222
 # define TAWC_SYS_mprotect      226
 # define TAWC_SYS_munmap        215

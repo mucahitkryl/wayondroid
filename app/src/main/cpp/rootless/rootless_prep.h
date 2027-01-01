@@ -28,6 +28,7 @@ Layout layout_for(const std::string& instance_path);
 struct PrepOptions {
     std::string lib_dir;    // where libvine_lmkd.so and libvine_hal_service.so are
     int dpi = 320;
+    int status_bar_px = 0;  // 0: the image's own height
     bool host_has_32bit = false;
     bool gpu = false;       // render through vine_kumquat (gfxstream)
     int ram_mb = 0;         // vine_lmkd's budget for the guest's apps, 0: none

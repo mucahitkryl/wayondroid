@@ -45,7 +45,11 @@ Bilinen eksikler: `wpa_supplicant` ve `mdnsd`, 1024'ün üzerindeki dosya numara
 
 ## Doğrulananlar
 
-Galaxy S22'de Android 16 imajı (LineageOS 23.2), GPU açık: `boot_completed=1`, kurulum ekranı, ana ekran, Ayarlar, DNS ve HTTPS. Ses, dokunma, veri kalıcılığı ve uzun süreli kullanım henüz denenmedi. Aynı sürümle Android 13 hem GPU hem yazılımsal grafikle açıldı.
+Galaxy S22'de Android 16 imajı (LineageOS 23.2), GPU açık: `boot_completed=1`, kurulum ekranı, ana ekran, Ayarlar, DNS ve HTTPS. Dokunma, ses çıkışı (440 Hz, kesintisiz) ve yeniden başlatma sonrası veri kalıcılığı da doğrulandı. Uzun süreli kullanım henüz denenmedi. Aynı sürümle Android 13 hem GPU hem yazılımsal grafikle açıldı.
+
+Ayarlar'da kaydırma, telefon soğukken: 60 Hz'te 50,5 FPS, 120 Hz'te 82 FPS. GPU bir kareyi ortancada 3 ms'de çiziyor; düşüş, ara sıra gelen 40–60 ms'lik duraklamalardan. Nedenleri henüz incelenmedi.
+
+Misafirin GPU sürücüsü "çizim bitti" işaretlerini eventfd olarak veriyor. Çekirdek bunları birleştiremediği için (`SYNC_IOC_MERGE`) SurfaceFlinger'ın tampon bırakma işaretleri kayboluyordu; motor artık birleştirmeyi kendisi yapıyor (`tawcroot/src/syscalls_fd.c`). Kullanıcının gördüğü gölgelenmenin nedeni olduğu düşünülüyor; ekran kayıtlarında gölgelenme yakalanamadığı için bu ölçümle doğrulanmadı.
 
 
 Galaxy S22'de, kurulu paketlere dokunmadan, geçici bir klasörde:
@@ -57,6 +61,6 @@ Android 17 için bunlar yalnızca imajın doğru açıldığını gösterir. x86
 
 ## Sıradaki adımlar
 
-1. Android 16'da dokunma, ses, veri kalıcılığı ve performans.
+1. Android 16'da kare duraklamaları ve uzun süreli kullanım.
 2. Binder dondurma komutları ve bilinen eksikler.
 3. Android 17 ARM64 derlemesi ve aynı testler; Android 13 açılışının bozulmadığının kontrolü.

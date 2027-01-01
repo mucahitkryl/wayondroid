@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The phone's rounded corners cover the ends of the guest's status bar,
+         and the guest doesn't know of them. As wide as what SystemUI keeps free
+         at the other end anyway. -->
+    <dimen name="rounded_corner_content_padding">20dp</dimen>
+</resources>

@@ -288,6 +288,7 @@ bool Instance::start(std::string* error) {
         PrepOptions o;
         o.lib_dir = cfg_.lib_dir;
         o.dpi = cfg_.dpi;
+        o.status_bar_px = cfg_.status_bar_px;
         o.host_has_32bit = cfg_.host_has_32bit;
         o.gpu = cfg_.gpu;
         o.ram_mb = cfg_.ram_mb;

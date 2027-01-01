@@ -23,7 +23,7 @@ Durum, kaynak koda ve kayıtlı cihaz testlerine göre yazıldı. Bir aşama, ka
 | 3. Android 17 misafiri | Sürüyor: imaj ve modül açma hazır, açılış denenmedi ([ayrıntılar](android17-port.tr.md)) | Gerçek Android 17 ana ekranı, dokunma ve bir uygulama çalışıyor ([Issue #2](https://github.com/mucahitkryl/wayondroid/issues/2)) |
 | 4. Günlük kullanım | Küçük bir kısmı var | Ana ekran rolü, otomatik başlatma, kontrol menüsü ve ekran sabitleme çalışıyor; normal ana ekrana dönüş kolay |
 | 5. Telefon ve iletişim | Başlamadı | Arama ve SMS gerçek modem üzerinden çalışıyor; misafir kapalıyken de gerçek aramalar alınıyor |
-| 6. Donanım | Yalnızca ses çıkışı var | Her köprü kullanıcı iznine bağlı ve ayrı ayrı test edilmiş |
+| 6. Donanım | Ses çıkışı ve pil durumu var | Her köprü kullanıcı iznine bağlı ve ayrı ayrı test edilmiş |
 | 7. Veri ve güncelleme | Başlamadı | İmzalı güncelleme veriyi koruyor, başarısız olursa geri dönüyor |
 | 8. Optimizasyon ve güvenlik | GPU kısmı sürüyor | Ölçülmüş performans, pil ve ısı; misafir uygulamaları birbirinin verisine erişemiyor |
 | 9. Dağıtım | Başlamadı | İmzalı APK, uyumluluk tablosu ve sürüm notları GitHub Releases'ta |

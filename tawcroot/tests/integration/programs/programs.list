@@ -55,3 +55,4 @@ dynamic_exit42
 dynamic_argv_check
 dynamic_big_stack
 dynamic_legacy_nr_probe
+static_fence_check

@@ -12,7 +12,8 @@ for c in erofs_extract ext4_extract; do
 done
 g++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$cpp/tests/stubs" -I"$cpp/utils" \
     "$cpp"/helper/*.cpp "$cpp"/container/*.cpp "$cpp"/diagnostics/host_probe.cpp "$cpp"/diagnostics/namespace_probe.cpp \
-    "$cpp/utils/vine_utils.cpp" "$cpp"/rootless/rootless_*.cpp "$cpp/display/wayland/input_lines.cpp" "$out/erofs_extract.o" "$out/ext4_extract.o" \
+    "$cpp/utils/vine_utils.cpp" "$cpp"/rootless/rootless_*.cpp "$cpp/rootless/boot_animation.cpp" "$cpp/rootless/overlay.cpp" \
+    "$cpp/display/wayland/input_lines.cpp" "$out/erofs_extract.o" "$out/ext4_extract.o" \
     -lz -o "$out/vine_helper"
 python3 "$here/test_rootless.py" "$out/vine_helper"
 gcc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$cpp/rootless/vine_lmkd.c" -o "$out/vine_lmkd"

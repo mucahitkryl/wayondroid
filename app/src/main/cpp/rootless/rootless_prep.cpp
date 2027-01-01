@@ -1,5 +1,6 @@
 #include "rootless_prep.h"
 #include "boot_animation.h"
+#include "overlay.h"
 #include "rootless_apex.h"
 #include "erofs_extract.h"
 #include "../utils/vine_utils.h"
@@ -633,6 +634,14 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
         const std::string thin = thin_boot_animation(all, o.gpu ? 30 : 15);
         if (!all.empty() && !write_mode(anim, thin.empty() ? all : thin, 0644, error)) return false;
     }
+    // Keeps the status bar clear of the phone's rounded corners (rom/corners)
+    const std::string corners = R + "/system/product/overlay/VineCorners";
+    if (!mkdirs_or_fail(corners, error) || !copy_mode(o.lib_dir + "/libvine_corners.so", corners + "/VineCorners.apk", 0644, error)) return false;
+    // Centres the status bar on the phone's camera hole (rom/statusbar)
+    const std::string bar = R + "/system/product/overlay/VineStatusBar";
+    const std::string bar_apk = o.status_bar_px > 0 ? set_overlay_px(read_file(o.lib_dir + "/libvine_statusbar.so").value_or(""), o.status_bar_px) : "";
+    if (bar_apk.empty()) unlink((bar + "/VineStatusBar.apk").c_str());
+    else if (!mkdirs_or_fail(bar, error) || !write_mode(bar + "/VineStatusBar.apk", bar_apk, 0644, error)) return false;
     // The guest has no Bluetooth adapter yet, and the Bluetooth app of newer
     // images crashes again and again without one
     if (!mkdirs_or_fail(R + "/vendor/etc/permissions", error) ||

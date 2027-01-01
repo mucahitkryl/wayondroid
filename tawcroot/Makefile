@@ -376,6 +376,12 @@ $(OUT)/programs/static_startstack_check: $(SRC_TS)/integration/programs/static_s
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -static -Wl,--build-id=none $< -o $@
 
+# static_fence_check: static C (libc.a) — merging eventfd fences. See
+# the source for exit codes.
+$(OUT)/programs/static_fence_check: $(SRC_TS)/integration/programs/static_fence_check.c | $(OUT)
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -static -pthread -Wl,--build-id=none $< -o $@
+
 # binderd: the userspace binder driver (runs on the host side, not in
 # the rootfs). ASan+UBSan here so the integration tests catch its
 # memory bugs; production builds come from build.sh.

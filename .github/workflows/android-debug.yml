@@ -63,7 +63,7 @@ jobs:
           apksigner_path=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
           test -n "$apksigner_path"
           "$apksigner_path" verify app-debug.apk
-          for lib in vine_helper tawcroot binderd vine_wl vine_kumquat gfxstream_backend vine_vk_gfxstream c++_shared; do
+          for lib in vine_helper tawcroot binderd vine_wl vine_kumquat gfxstream_backend vine_vk_gfxstream c++_shared vine_corners vine_statusbar; do
             unzip -Z1 app-debug.apk | grep -Fx "lib/arm64-v8a/lib${lib}.so"
           done
           sha256sum app-debug.apk > app-debug.apk.sha256

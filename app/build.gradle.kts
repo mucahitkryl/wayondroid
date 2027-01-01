@@ -201,3 +201,18 @@ for ((abi, scriptAbi) in listOf("arm64-v8a" to "aarch64", "x86_64" to "x86_64"))
     }
     tasks.named("preBuild") { dependsOn(buildTawcroot) }
 }
+
+// The guest's resource overlays (rom/), staged like the engine's programs
+for (overlay in listOf("corners", "statusbar")) {
+    for (abi in listOf("arm64-v8a", "x86_64")) {
+        val stage = tasks.register<Copy>("stage${overlay.replaceFirstChar { it.uppercase() }}${abi.substringBefore('-')}") {
+            dependsOn(":$overlay:assembleDebug")
+            from(rootProject.file("rom/$overlay/build/outputs/apk/debug")) {
+                include("*.apk")
+                rename { "libvine_$overlay.so" }
+            }
+            into("$projectDir/src/main/jniLibs/$abi")
+        }
+        tasks.named("preBuild") { dependsOn(stage) }
+    }
+}

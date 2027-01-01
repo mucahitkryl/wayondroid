@@ -10,6 +10,7 @@ import queue
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -230,6 +231,10 @@ def build_libs(lib):
     write_exec(os.path.join(lib, "libvine_apex_mount.so"), "#!/bin/sh\n# mount\n")
     write_exec(os.path.join(lib, "libvine_bpf_maps.so"), "#!/bin/sh\n# maps\n")
     write_exec(os.path.join(lib, "libvine_vold_shim.so"), "vold shim\n")
+    write_exec(os.path.join(lib, "libvine_corners.so"), "corners\n")
+    # An overlay with one dimension to fill in: 7001 px as a Res_value
+    with zipfile.ZipFile(os.path.join(lib, "libvine_statusbar.so"), "w") as z:
+        z.writestr("resources.arsc", b"table" + struct.pack("<HBBI", 8, 0, 5, 7001 << 8) + b"end")
     write_exec(os.path.join(lib, "libvine_gralloc.so"), "gralloc\n")
     write_exec(os.path.join(lib, "libvine_hal_service.so"), "#!/bin/sh\n# hal\n")
     write_exec(os.path.join(lib, "fakebin/cmd"), FAKE_CMD)
@@ -347,7 +352,7 @@ def main():
     check(not ok and "outside" in text, "start outside base refused: " + text)
 
     print("[boot]")
-    ok, text = h.call("start", name, inst, "width=640", "height=480", "dpi=240", "refresh=90", "ram_mb=1536")
+    ok, text = h.call("start", name, inst, "width=640", "height=480", "dpi=240", "status_bar=57", "refresh=90", "ram_mb=1536")
     check(ok, "start: " + text)
     check(h.wait_state(name, "running") is not None, "reaches running")
     ok, text = h.call("status", name)
@@ -387,6 +392,10 @@ def main():
           "service keyed /system/bin/init\n    disabled\n\non property:keycodes=1\n    start keyed\n", "keycodes dropped")
     check("unavailable-feature name=\"android.hardware.bluetooth\"" in read(os.path.join(R, "vendor/etc/permissions/vine_unavailable.xml")),
           "no Bluetooth feature")
+    check(read(os.path.join(R, "system/product/overlay/VineCorners/VineCorners.apk")) == "corners\n", "corner overlay installed")
+    with zipfile.ZipFile(os.path.join(R, "system/product/overlay/VineStatusBar/VineStatusBar.apk")) as z:
+        # Reading it checks the CRC too
+        check(z.read("resources.arsc") == b"table" + struct.pack("<HBBI", 8, 0, 5, 57 << 8) + b"end", "status bar height filled in")
     check(not os.path.exists(os.path.join(R, "vendor/etc/init/android.hardware.graphics.allocator-service.minigbm_gbm_mesa.rc")),
           "the DRM allocator is not started")
     check("service lmkd /system/bin/vine_lmkd --budget-mb 1536\n" in rc and "vine_hal_service" in rc and

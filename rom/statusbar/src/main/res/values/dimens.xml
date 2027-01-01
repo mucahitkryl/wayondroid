@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 7001px stands for the height the engine fills in (overlay.h) -->
+    <dimen name="status_bar_height_default">7001px</dimen>
+    <dimen name="status_bar_height_portrait">7001px</dimen>
+</resources>

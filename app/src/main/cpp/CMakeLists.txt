@@ -61,6 +61,7 @@ add_library(vine_core STATIC
     rootless/erofs_extract.c
     rootless/ext4_extract.c
     rootless/boot_animation.cpp
+    rootless/overlay.cpp
     rootless/rootless_apex.cpp
     rootless/rootless_instance.cpp
     rootless/rootless_prep.cpp

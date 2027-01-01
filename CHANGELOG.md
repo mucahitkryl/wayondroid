@@ -6,6 +6,9 @@
 - Android 16 misafiri (LineageOS 23.2, deneysel) Galaxy S22'de GPU açıkken ana ekrana kadar açılıyor.
 - Misafirin `/system` ve `/vendor` bölümleri artık salt okunur.
 - RAM sınırı isteğe bağlı ve varsayılan olarak kapalı: misafirin arka plan uygulamaları yalnızca telefonun belleği azaldığında kapatılıyor. Mevcut ortamların sınırı ortam sayfasından değiştirilebiliyor.
+- Misafir, telefonun gerçek pil düzeyini ve şarj durumunu gösteriyor.
+- Misafirin durum çubuğu, telefonun yuvarlak köşelerinin altında kalmıyor; saat ve pil kamera deliğinin ortasıyla aynı hizada.
+- Misafirin ekran birleştiricisi, uygulamalara tamponların ne zaman boşaldığını doğru bildiriyor. Bu bilgi kayboluyordu ve uygulamalar, ekranın hâlâ okuduğu görüntünün üzerine çizebiliyordu.
 - Açılış animasyonu ağır çekimde oynamıyor: kareler, grafiğin yetişebildiği hıza seyreltiliyor.
 - Misafirin sesi kısa bir gecikmede artık yaklaşık 0,3 saniye kesilmiyor: ses sunucusu akışı yeniden açtırmıyor.
 - Debug APK, GPU hızlandırma kütüphanelerini (`libvine_kumquat`, `libgfxstream_backend`, `libvine_vk_gfxstream`) içeriyor. Kütüphaneler GitHub Actions'ta derleniyor.

@@ -21,4 +21,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Wayondroid"
-include(":app")
+include(":app", ":corners", ":statusbar")
+project(":corners").projectDir = file("rom/corners")
+project(":statusbar").projectDir = file("rom/statusbar")
