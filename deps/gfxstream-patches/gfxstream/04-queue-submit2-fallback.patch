@@ -1,0 +1,104 @@
+From: wayondroid
+Origin: own
+
+Submit through vkQueueSubmit when the driver has no vkQueueSubmit2. The
+guest's Mesa runtime turns every vkQueueSubmit into a vkQueueSubmit2, which
+is null on a Vulkan 1.1 driver (Adreno 730 on a Galaxy S22) unless the guest
+app enabled VK_KHR_synchronization2: vine_kumquat crashed on the first
+submit.
+
+diff --git a/host/vulkan/vk_decoder_global_state.cpp b/host/vulkan/vk_decoder_global_state.cpp
+--- a/host/vulkan/vk_decoder_global_state.cpp
++++ b/host/vulkan/vk_decoder_global_state.cpp
+@@ -3972,8 +3972,8 @@
+                         VkResult res = VK_SUCCESS;
+                         if (pendingSubmitCall->mSubmitInfo2s.size()) {
+                             // Deferred vkQueueSubmit2 call
+-                            res = deviceDispatch->vkQueueSubmit2(
+-                                unboxed_queue, pendingSubmitCall->mSubmitInfo2s.size(),
++                            res = queueSubmit2(
++                                deviceDispatch, unboxed_queue, pendingSubmitCall->mSubmitInfo2s.size(),
+                                 pendingSubmitCall->mSubmitInfo2s.data(), pendingSubmitCall->mFence);
+ 
+                             if (res == VK_SUCCESS) {
+@@ -7123,6 +7123,71 @@
+         return true;
+     }
+ 
++    // vkQueueSubmit2 is core only in Vulkan 1.3, and Mesa's guest runtime turns
++    // every vkQueueSubmit into one: older drivers get a vkQueueSubmit instead.
++    static VkResult queueSubmit2(VulkanDispatch* vk, VkQueue queue, uint32_t submitCount,
++                                 const VkSubmitInfo2* pSubmits, VkFence fence) {
++        if (vk->vkQueueSubmit2) {
++            return vk->vkQueueSubmit2(queue, submitCount, pSubmits, fence);
++        }
++        if (vk->vkQueueSubmit2KHR) {
++            return vk->vkQueueSubmit2KHR(queue, submitCount, pSubmits, fence);
++        }
++
++        struct LegacySubmit {
++            std::vector<VkSemaphore> waits, signals;
++            std::vector<VkPipelineStageFlags> waitStages;
++            std::vector<uint64_t> waitValues, signalValues;
++            std::vector<VkCommandBuffer> commandBuffers;
++            VkTimelineSemaphoreSubmitInfo timeline;
++        };
++        std::vector<LegacySubmit> legacy(submitCount);
++        std::vector<VkSubmitInfo> submits(submitCount);
++        for (uint32_t i = 0; i < submitCount; i++) {
++            const VkSubmitInfo2& in = pSubmits[i];
++            LegacySubmit& l = legacy[i];
++            bool hasValues = false;
++            for (uint32_t j = 0; j < in.waitSemaphoreInfoCount; j++) {
++                const VkSemaphoreSubmitInfo& s = in.pWaitSemaphoreInfos[j];
++                // The legacy stages are the low bits; 0 is not a valid legacy mask
++                const auto stages = static_cast<VkPipelineStageFlags>(s.stageMask);
++                l.waits.push_back(s.semaphore);
++                l.waitStages.push_back(stages ? stages : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
++                l.waitValues.push_back(s.value);
++                hasValues |= s.value != 0;
++            }
++            for (uint32_t j = 0; j < in.commandBufferInfoCount; j++) {
++                l.commandBuffers.push_back(in.pCommandBufferInfos[j].commandBuffer);
++            }
++            for (uint32_t j = 0; j < in.signalSemaphoreInfoCount; j++) {
++                const VkSemaphoreSubmitInfo& s = in.pSignalSemaphoreInfos[j];
++                l.signals.push_back(s.semaphore);
++                l.signalValues.push_back(s.value);
++                hasValues |= s.value != 0;
++            }
++            l.timeline = {
++                .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
++                .pNext = in.pNext,
++                .waitSemaphoreValueCount = in.waitSemaphoreInfoCount,
++                .pWaitSemaphoreValues = l.waitValues.data(),
++                .signalSemaphoreValueCount = in.signalSemaphoreInfoCount,
++                .pSignalSemaphoreValues = l.signalValues.data(),
++            };
++            submits[i] = {
++                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
++                .pNext = hasValues ? &l.timeline : in.pNext,
++                .waitSemaphoreCount = in.waitSemaphoreInfoCount,
++                .pWaitSemaphores = l.waits.data(),
++                .pWaitDstStageMask = l.waitStages.data(),
++                .commandBufferCount = in.commandBufferInfoCount,
++                .pCommandBuffers = l.commandBuffers.data(),
++                .signalSemaphoreCount = in.signalSemaphoreInfoCount,
++                .pSignalSemaphores = l.signals.data(),
++            };
++        }
++        return vk->vkQueueSubmit(queue, submitCount, submits.data(), fence);
++    }
++
+     VkResult dispatchVkQueueSubmit(VulkanDispatch* vk, VkQueue unboxed_queue, uint32_t submitCount,
+                                    const VkSubmitInfo* pSubmits, VkFence fence) {
+         VkResult res = vk->vkQueueSubmit(unboxed_queue, submitCount, pSubmits, fence);
+@@ -7152,7 +7217,7 @@
+ 
+     VkResult dispatchVkQueueSubmit(VulkanDispatch* vk, VkQueue unboxed_queue, uint32_t submitCount,
+                                    const VkSubmitInfo2* pSubmits, VkFence fence) {
+-        VkResult res = vk->vkQueueSubmit2(unboxed_queue, submitCount, pSubmits, fence);
++        VkResult res = queueSubmit2(vk, unboxed_queue, submitCount, pSubmits, fence);
+         if (res != VK_SUCCESS) {
+             return res;
+         }

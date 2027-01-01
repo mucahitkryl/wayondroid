@@ -177,6 +177,11 @@ GPU. Built by `scripts/gpu/build-gpu.sh` (staged in jniLibs).
   when the next one replaces it; there is no fence between the guest's
   next render and the host compositor, so tearing is possible.
 
+- **Older drivers** (Vulkan 1.1, e.g. the Galaxy S22's Adreno 730): the host
+  backend submits through `vkQueueSubmit` when there is no `vkQueueSubmit2`
+  (`deps/gfxstream-patches`), and `gralloc.vine` declines `R_8` buffers,
+  which those drivers can't back with an AHardwareBuffer.
+
 ## Ownership store
 
 `tawcroot --owners` (`tawcroot/src/owners.c`, layout in

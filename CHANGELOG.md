@@ -2,6 +2,8 @@
 
 ## Yayımlanmamış
 
+- Debug APK, GPU hızlandırma kütüphanelerini (`libvine_kumquat`, `libgfxstream_backend`, `libvine_vk_gfxstream`) içeriyor. Kütüphaneler GitHub Actions'ta derleniyor.
+- GPU hızlandırma, Vulkan 1.1 sürücülü Adreno telefonlarda (Galaxy S22) GPU sunucusunu çökertmiyor.
 - Çekirdeği SVE sunmayan ARM64 cihazlarda Lavapipe, yazılımsal çizim için işlemci modelinden SVE türetmeden başlatılıyor.
 - GitHub Actions üzerinde debug APK derlemesi, ARM64 çalışma zamanı denetimi, APK imza kontrolü, SHA-256 ve birim testleri.
 - Waydroid ARM64-only Android 13 VANILLA imaj çifti için sabit kaynak özetleriyle `.vrom` hazırlama aracı.
