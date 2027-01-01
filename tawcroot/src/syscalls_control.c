@@ -466,7 +466,7 @@ void tawcroot_control_register(void)
 	 * desync our root-relative bookkeeping (we don't model mounts, so the
 	 * "pivot the rootfs onto a sibling mount" semantics have nothing to
 	 * pivot to); kernel mount/umount2 would tear down our setup binds (/dev/shm,
-	 * /proc, libhybris stage); unshare/setns would hand the guest a
+	 * /proc, libhybris stage); unshare/setns (namespace.c) would hand the guest a
 	 * namespace where our fd-relative /proc walks no longer name what we
 	 * think they name. Lying with -EPERM is the same posture proot takes.
 	 *
@@ -477,5 +477,4 @@ void tawcroot_control_register(void)
 	tawcroot_dispatch_install(TAWC_SYS_pivot_root,      tawcroot_deny_eperm);
 	tawcroot_dispatch_install(TAWC_SYS_mount,           handle_mount);
 	tawcroot_dispatch_install(TAWC_SYS_umount2,         handle_umount);
-	tawcroot_dispatch_install(TAWC_SYS_setns,           tawcroot_deny_eperm);
 }

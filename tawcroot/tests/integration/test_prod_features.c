@@ -774,6 +774,15 @@ test(prod_init_mounts)
 		"/bin/static_mount_check", NULL
 	};
 	test_int_eq(run_with(args), 42);
+	/* A command from outside sees the session's mounts only if it joins. */
+	const char *joined[] = {
+		"-r", FAKE_ROOTFS, "--join", "--", "/bin/static_mount_check", "joined", NULL
+	};
+	test_int_eq(run_with(joined), 42);
+	const char *apart[] = {
+		"-r", FAKE_ROOTFS, "--", "/bin/static_mount_check", "joined", NULL
+	};
+	test_int_eq(run_with(apart), 1);
 	rh_rmrf(FAKE_ROOTFS);
 }
 

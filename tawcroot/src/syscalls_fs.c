@@ -123,6 +123,19 @@ static long fetch_guest_path(struct tawcroot_path_scratch *scratch, int slot,
 	return n < 0 ? n : 0;
 }
 
+/* A followed /proc/self/exe is the guest's program, not libtawcroot: bionic's
+ * linker realpath()s it to choose its configuration. buf[0] becomes that
+ * program's path, unless it no longer names a file. Uses buf[1]. */
+static void follow_self_exe(struct tawcroot_path_scratch *scratch)
+{
+	char *path = scratch->buf[0], *suffix = scratch->buf[1];
+	if (tawcroot_guest_exe_path[0] != '/' || !tawcroot_is_proc_self_exe(path)) return;
+	tawcroot_path_result r = tawcroot_path_translate(tawcroot_guest_exe_path, suffix,
+		TAWCROOT_PATH_SCRATCH_SIZE, TAWCROOT_PATH_FOLLOW, TAWCROOT_PATH_INTENT_READ);
+	if (r.err || TAWC_RAW(TAWC_SYS_faccessat, r.base_fd, (long)suffix, 0, 0, 0, 0) < 0) return;
+	(void)tawc_str_copy(path, TAWCROOT_PATH_SCRATCH_SIZE, tawcroot_guest_exe_path);
+}
+
 /* AT_EMPTY_PATH support: returns 1 when `gpath` is NULL or "", 0 when
  * non-empty, -EFAULT on an unreadable guest pointer. Peeks a single
  * byte — tawc_copy_string_from_guest with a tiny cap would return
@@ -276,6 +289,7 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	char *path = scratch->buf[0];
 	long fe = fetch_guest_path(scratch, 0, gpath);
 	if (fe) return fe;
+	if (!(flags & O_NOFOLLOW)) follow_self_exe(scratch);
 	long gamepad = tawcroot_gamepad_open(dirfd, path, flags);
 	if (gamepad != TAWC_ENOSYS) return gamepad;
 	long binder = tawcroot_binder_open(dirfd, path, flags);
@@ -674,6 +688,7 @@ static long handle_newfstatat(const tawcroot_syscall_args *args,
 	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
 	long fe = fetch_guest_path(scratch, 0, gpath);
 	if (fe) return fe;
+	if (!(flags & AT_SYMLINK_NOFOLLOW)) follow_self_exe(scratch);
 
 	{
 		const char *shm_name;
@@ -1019,6 +1034,13 @@ static long handle_readlinkat(const tawcroot_syscall_args *args,
 			tawcroot_guest_exe_path, len);
 		if (ce < 0) return ce;
 		return (long)len;
+	}
+	const char *ns = tawcroot_mounts_ns_link(cls);
+	if (ns) {
+		size_t len = tawc_strlen(ns);
+		if (len > (size_t)size) len = (size_t)size;
+		long ce = tawc_copy_to_guest(buf, ns, len);
+		return ce < 0 ? ce : (long)len;
 	}
 	if (link_cls == TAWCROOT_PROC_LINK_CWD) {
 		/* `cls` may point into buf[1]; dead from here on. */
@@ -1961,6 +1983,7 @@ static long handle_statx(const tawcroot_syscall_args *args, ucontext_t *uc)
 	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
 	long fe = fetch_guest_path(scratch, 0, path);
 	if (fe) return fe;
+	if (!(flags & AT_SYMLINK_NOFOLLOW)) follow_self_exe(scratch);
 
 	{
 		const char *shm_name;

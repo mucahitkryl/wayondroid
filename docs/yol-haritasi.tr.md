@@ -8,7 +8,9 @@ Root, bootloader kilidi açma veya sistem bölümü değişikliği olmadan, tele
 
 İlk optimizasyon cihazı Galaxy S22 (SM-S901E, Snapdragon 8 Gen 1, Adreno 730, 8 GB RAM, Android 16). Mimari bu modele bağımlı olmamalı.
 
-Wayondroid başlangıç noktasıdır, sınır değil. İmaj biçimleri, köprüler veya arayüz için daha iyi bir çözüm varsa kendi çözümümüz yazılır. Öncelik S22'de iyi çalışmaktır; sonra başka telefonlarda denenir.
+### Geliştirme ilkesi
+
+Proje tek bir uygulamayı temel almaz. Wayondroid, Waydroid, Droidmony ve benzerlerinden işe yarayan yöntemler lisansları uygunsa alınır, yaramayanlar bırakılır. Mantığı tamamen farklı ama daha makul bir yol varsa o da denenir. Seçim alışkanlığa göre değil, cihazdaki ölçüm ve testlere göre yapılır. Öncelik S22'de iyi çalışmaktır; yapı, başka telefonlarda da denenebilecek kadar genel tutulur.
 
 ## Aşamalar
 

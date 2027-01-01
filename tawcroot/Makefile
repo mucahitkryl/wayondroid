@@ -139,6 +139,7 @@ PROD_C := \
     $(SRC_T)/src/namespace.c \
     $(SRC_T)/src/cgroup.c \
     $(SRC_T)/src/mounts.c \
+    $(SRC_T)/src/bpf.c \
     $(SRC_T)/src/uts.c \
     $(SRC_T)/src/ports.c \
     $(SRC_T)/src/netemu.c \

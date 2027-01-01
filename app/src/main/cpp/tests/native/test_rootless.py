@@ -145,7 +145,7 @@ def build_apex(top, path, module, compressed=False):
         os.unlink(img)
     make_image(src, img, 4)
     with zipfile.ZipFile(path, "w") as z:
-        z.writestr("apex_manifest.pb", b"\x0a" + bytes([len(module)]) + module.encode() + b"\x10\x01", zipfile.ZIP_DEFLATED)
+        z.writestr("apex_manifest.pb", b"\x0a" + bytes([len(module)]) + module.encode() + b"\x10\xdf\x02\x2a\x02v1", zipfile.ZIP_DEFLATED)
         z.write(img, "apex_payload.img", zipfile.ZIP_STORED)
     if compressed:
         inner = path + ".inner"
@@ -192,7 +192,11 @@ def build_images(top, inst, audio_hal_class=1):
     open(os.path.join(sysd, "system/etc/init/vold.rc"), "w").write(
         "service vold /system/bin/vold \\\n        --blkid_context=u:r:blkid:s0\n    class core\n\non post-fs\n    start vold\n")
     open(os.path.join(sysd, "system/etc/init/init64.rc"), "w").write("service ok /system/bin/init\n    class main\n")
+    open(os.path.join(sysd, "system/etc/init/keys.rc"), "w").write(
+        "service keyed /system/bin/init\n    keycodes 114 115\n    disabled\n\non property:keycodes=1\n    start keyed\n")
     os.makedirs(os.path.join(vend, "etc/init"), exist_ok=True)
+    open(os.path.join(vend, "etc/init/android.hardware.graphics.allocator-service.minigbm_gbm_mesa.rc"), "w").write(
+        "service vendor.graphics.allocator /vendor/bin/hw/a\n")
     os.makedirs(os.path.join(vend, "etc/vintf/manifest"), exist_ok=True)
     for rc, svc, name in (("audio.rc", "vendor.audio-hal", "android.hardware.audio.service"),
                           ("omx.rc", "vendor.media.omx", "android.hardware.media.omx@1.0-service"),
@@ -216,6 +220,9 @@ def build_libs(lib):
     write_exec(os.path.join(lib, "libvine_pulse.so"), FAKE_PULSE)
     write_exec(os.path.join(lib, "libvine_wl.so"), FAKE_WL)
     write_exec(os.path.join(lib, "libvine_lmkd.so"), "#!/bin/sh\n# lmkd\n")
+    write_exec(os.path.join(lib, "libvine_apexd.so"), "#!/bin/sh\n# apexd\n")
+    write_exec(os.path.join(lib, "libvine_apex_mount.so"), "#!/bin/sh\n# mount\n")
+    write_exec(os.path.join(lib, "libvine_bpf_maps.so"), "#!/bin/sh\n# maps\n")
     write_exec(os.path.join(lib, "libvine_vold_shim.so"), "vold shim\n")
     write_exec(os.path.join(lib, "libvine_gralloc.so"), "gralloc\n")
     write_exec(os.path.join(lib, "libvine_hal_service.so"), "#!/bin/sh\n# hal\n")
@@ -343,13 +350,21 @@ def main():
     check(not ok and "already" in text, "second start refused: " + text)
 
     print("[rootfs preparation]")
-    for module in ("com.android.runtime", "com.android.wifi", "com.android.vndk.v34"):
-        so = os.path.join(R, "system/apex", module, "lib64/lib.so")
+    listed = read(os.path.join(R, "system/vine_apex/apex-info-list.xml"))
+    for module, path, partition in (("com.android.runtime", "/system/apex/com.android.runtime.apex", "SYSTEM"),
+                                    ("com.android.wifi", "/system/apex/com.vendorname.wifi.capex", "SYSTEM"),
+                                    ("com.android.vndk.v34", "/system_ext/apex/com.android.vndk.v34.apex", "SYSTEM_EXT")):
+        so = os.path.join(R, "system/vine_apex", module, "lib64/lib.so")
         check(os.path.exists(so) and read(so) == module + "\n" * 5000 and os.access(so, os.X_OK), "unpacked " + module)
-        check(os.readlink(os.path.join(R, "apex", module)) == "/system/apex/" + module, "/apex/" + module)
-    check(sorted(os.listdir(os.path.join(R, "system/apex"))) ==
-          ["com.android.art", "com.android.runtime", "com.android.vndk.v34", "com.android.wifi"] and
-          not os.listdir(os.path.join(R, "system/system_ext/apex")), "no .apex or temporary file is left")
+        check(not os.path.islink(os.path.join(R, "system/vine_apex", module)), module + " is a real directory")
+        check(f'moduleName="{module}" modulePath="{path}"' in listed and f'partition="{partition}"' in listed and
+              'versionCode="351"' in listed and 'versionName="v1"' in listed, "listed " + module + ": " + listed)
+        with zipfile.ZipFile(R + "/system" + path.replace("/system/", "/")) as z:
+            check(module.encode() in z.read("apex_manifest.pb"), "the .apex file of " + module + " stays readable")
+    check(os.readlink(os.path.join(R, "apex/com.android.art")) == "/system/apex/com.android.art", "flattened modules are linked")
+    check(os.listdir(os.path.join(R, "apex")) == ["com.android.art"] and
+          sorted(os.listdir(os.path.join(R, "system/vine_apex"))) == ["apex-info-list.xml", "com.android.runtime", "com.android.vndk.v34", "com.android.wifi"],
+          "no temporary file is left")
     check(os.path.exists(os.path.join(top, "host/apex/com.android.host.apex")), "a link out of the rootfs is not followed")
     prop = read(os.path.join(R, "system/build.prop"))
     check("ro.system.product.cpu.abilist=arm64-v8a\n" in prop and "ro.system.product.cpu.abilist32=\n" in prop and
@@ -359,6 +374,13 @@ def main():
     check("service zygote " in z and "zygote_secondary" not in z, "zygote64 rc: " + z)
     rc_path = os.path.join(R, "system/product/etc/init/vine-rootless.rc")
     rc = read(rc_path)
+    check("service apexd /system/bin/vine_apexd\n" in rc and os.access(os.path.join(R, "system/bin/vine_apexd"), os.X_OK), "own apexd")
+    check("service bpfloader /system/bin/vine_bpf_maps " in rc and os.access(os.path.join(R, "system/bin/vine_bpf_maps"), os.X_OK) and
+          "service ueventd /system/bin/true\n" in rc, "own bpfloader, no ueventd")
+    check(read(os.path.join(R, "system/etc/init/keys.rc")) ==
+          "service keyed /system/bin/init\n    disabled\n\non property:keycodes=1\n    start keyed\n", "keycodes dropped")
+    check(not os.path.exists(os.path.join(R, "vendor/etc/init/android.hardware.graphics.allocator-service.minigbm_gbm_mesa.rc")),
+          "the DRM allocator is not started")
     check("service lmkd /system/bin/vine_lmkd --budget-mb 1536\n" in rc and "vine_hal_service" in rc and
           "write /run/user/1000/boot_completed 1" in rc, "vine-rootless.rc")
     check(os.path.exists(rc_path) and stat.S_IMODE(os.stat(rc_path).st_mode) == 0o644, "rc mode 644")
@@ -372,6 +394,7 @@ def main():
     check(read(os.path.join(R, "vendor/lib64/hw/gralloc.default.so")) == "gralloc\n" and
           read(os.path.join(R, "vendor/lib64/hw/gralloc.default_real.so")) == "default gralloc\n", "gralloc shim installed")
     check("ro.sf.lcd_density=240" in read(os.path.join(R, "vendor/waydroid.prop")), "waydroid.prop density")
+    check("ro.config.low_ram=false\n" not in read(os.path.join(R, "vendor/waydroid.prop")), "1536 MB: the image decides about low_ram")
     check("<op n=\"24\"" in read(os.path.join(W, "data/system/appops.xml")), "appops seeded")
     for d in ("data/misc/ethernet", "data/misc/apexdata/com.android.tethering/misc/ethernet"):
         with open(os.path.join(W, d, "ipconfig.txt"), "rb") as f:

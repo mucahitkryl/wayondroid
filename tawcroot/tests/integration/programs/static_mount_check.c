@@ -16,8 +16,11 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
+#include "../../../include/bpfmap.h"
 #include <sys/vfs.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static int exists(const char *p) { return access(p, F_OK) == 0; }
@@ -43,11 +46,91 @@ static int touch(const char *p)
 	return 0;
 }
 
+static long map_op(int cmd, int fd, const void *key, void *value, unsigned long long flags)
+{
+	struct { unsigned fd, pad; unsigned long long key, value, flags; } a =
+		{ (unsigned)fd, 0, (unsigned long long)(uintptr_t)key, (unsigned long long)(uintptr_t)value, flags };
+	return syscall(__NR_bpf, cmd, &a, sizeof a);
+}
+
+enum { LOOKUP = 1, UPDATE, DELETE, NEXT, OBJ_GET = 7, INFO = 15 };
+
+static int make_map(const char *path, unsigned type, unsigned key_size, unsigned value_size, unsigned entries)
+{
+	const struct bpfmap_header h = { .magic = BPFMAP_MAGIC, .type = type, .key_size = key_size,
+		.value_size = value_size, .max_entries = entries };
+	int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+	if (fd < 0 || ftruncate(fd, (off_t)bpfmap_bytes(&h)) != 0 || write(fd, &h, sizeof h) != sizeof h) return -1;
+	close(fd);
+	struct { unsigned long long path; unsigned fd, flags; } g = { (unsigned long long)(uintptr_t)path, 0, 0 };
+	return (int)syscall(__NR_bpf, OBJ_GET, &g, sizeof g);
+}
+
+static int bpf_maps(const char *path)
+{
+	unsigned k = 0, next = 0, seen = 0;
+	unsigned long long v = 0;
+	int fd = make_map(path, BPFMAP_HASH, 4, 8, 3);
+	if (fd < 0) return 63;
+	unsigned info[6] = { 0 };
+	struct { unsigned fd, len; unsigned long long info; } q = { (unsigned)fd, sizeof info, (unsigned long long)(uintptr_t)info };
+	if (syscall(__NR_bpf, INFO, &q, sizeof q) != 0 || info[2] != 4 || info[3] != 8 || info[4] != 3) return 64;
+	if (map_op(LOOKUP, fd, &k, &v, 0) != -1 || errno != ENOENT) return 65;
+	for (k = 10; k < 13; ++k) {
+		v = k * 7;
+		if (map_op(UPDATE, fd, &k, &v, 0) != 0) return 66;
+	}
+	if (map_op(UPDATE, fd, &k, &v, 0) != -1 || errno != E2BIG) return 67;
+	k = 11;
+	if (map_op(UPDATE, fd, &k, &v, 1 /* BPF_NOEXIST */) != -1 || errno != EEXIST) return 68;
+	if (map_op(LOOKUP, fd, &k, &v, 0) != 0 || v != 77) return 69;
+	for (long r = map_op(NEXT, fd, NULL, &next, 0); r == 0; r = map_op(NEXT, fd, &k, &next, 0)) {
+		seen += next;
+		k = next;
+	}
+	if (errno != ENOENT || seen != 33) return 70;
+	k = 11;
+	if (map_op(DELETE, fd, &k, NULL, 0) != 0 || map_op(DELETE, fd, &k, NULL, 0) != -1 || errno != ENOENT) return 71;
+	k = 12;
+	if (map_op(LOOKUP, fd, &k, &v, 0) != 0 || v != 84) return 72;
+	close(fd);
+
+	fd = make_map(path, BPFMAP_ARRAY, 4, 8, 2);
+	k = 1;
+	v = 5;
+	if (fd < 0 || map_op(UPDATE, fd, &k, &v, 0) != 0) return 73;
+	v = 0;
+	if (map_op(LOOKUP, fd, &k, &v, 0) != 0 || v != 5) return 74;
+	k = 2;
+	if (map_op(LOOKUP, fd, &k, &v, 0) != -1 || errno != ENOENT) return 75;
+	close(fd);
+
+	/* The longest matching prefix: 10.0.0.0/8, then 10.1.0.0/16 */
+	struct { unsigned len; unsigned char ip[4]; } p = { 8, { 10, 0, 0, 0 } };
+	fd = make_map(path, BPFMAP_LPM_TRIE, 8, 8, 4);
+	v = 8;
+	if (fd < 0 || map_op(UPDATE, fd, &p, &v, 0) != 0) return 76;
+	p.len = 16; p.ip[1] = 1; v = 16;
+	if (map_op(UPDATE, fd, &p, &v, 0) != 0) return 76;
+	p.len = 32; p.ip[3] = 9;
+	if (map_op(LOOKUP, fd, &p, &v, 0) != 0 || v != 16) return 77;
+	p.ip[1] = 2;
+	if (map_op(LOOKUP, fd, &p, &v, 0) != 0 || v != 8) return 78;
+	p.ip[0] = 11;
+	if (map_op(LOOKUP, fd, &p, &v, 0) != -1 || errno != ENOENT) return 79;
+	close(fd);
+	int plain = open("/proc/self/status", O_RDONLY);
+	if (map_op(LOOKUP, plain, &k, &v, 0) != -1 || errno != EINVAL) return 80;
+	close(plain);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "vfork")) return 0;
 	if (argc > 1 && !strcmp(argv[1], "ns-exec"))   /* exec keeps the namespace */
 		return exists("/mnt/n/z") && !exists("/mnt/v/y") ? 0 : 1;
+	if (argc > 1 && !strcmp(argv[1], "joined")) return exists("/run/joined") ? 42 : 1;
 	if (argc > 1) return exists("/mnt/t/x") ? 0 : 1;   /* after exec */
 
 	char buf[8192];
@@ -74,6 +157,9 @@ int main(int argc, char **argv)
 				  .data.u64 = 0xb400006fcd663aa8ull }, got;
 	if (ep < 0 || mi < 0 || epoll_ctl(ep, EPOLL_CTL_ADD, mi, &ev) != 0) return 5;
 	if (epoll_wait(ep, &got, 1, 0) != 0) return 6;
+	struct timespec ms = { 0, 1500000 }, bad = { 0, 1000000000 };   /* epoll_pwait2 */
+	if (syscall(441, ep, &got, 1, &ms, 0, 8) != 0) return 57;
+	if (syscall(441, ep, &got, 1, &bad, 0, 8) != -1 || errno != EINVAL) return 58;
 
 	if (mount("tmpfs", "/mnt/t", "tmpfs", 0, "mode=0755") != 0) return 10;
 	if (epoll_wait(ep, &got, 1, 2000) != 1) return 7;
@@ -202,5 +288,36 @@ int main(int argc, char **argv)
 	    strncmp(buf, "         0 ", 11) != 0) return 50;
 	struct statvfs sv;
 	if (statvfs("/proc/sys", &sv) != 0 || !(sv.f_flag & ST_RDONLY)) return 51;
+
+	/* BPF maps are files in a bpf mount (bpf.c) */
+	if (mkdir("/mnt/bpf", 0755) != 0 || mount("bpf", "/mnt/bpf", "bpf", 0, NULL) != 0) return 62;
+	c = bpf_maps("/mnt/bpf/map_a");
+	if (c) return c;
+	if (umount2("/mnt/bpf", 0) != 0) return 62;
+
+	/* Android's init: two peer namespaces it switches between by handle.
+	 * Another process that unshares does get its own. */
+	int ns = open("/proc/self/ns/mnt", O_RDONLY | O_CLOEXEC);
+	if (ns < 0) return 52;
+	if (getpid() == 1) {
+		/* ...and tells apart by what the link reads */
+		char first[64] = "", second[64] = "", back[64] = "";
+		if (readlink("/proc/self/ns/mnt", first, sizeof first - 1) <= 0) return 59;
+		if (unshare(CLONE_NEWNS) != 0) return 53;
+		if (readlink("/proc/self/ns/mnt", second, sizeof second - 1) <= 0 || !strcmp(first, second)) return 60;
+		if (setns(ns, CLONE_NEWNS) != 0) return 53;
+		if (readlink("/proc/self/ns/mnt", back, sizeof back - 1) <= 0 || strcmp(first, back)) return 61;
+		c = fork();
+		if (c == 0) {
+			if (setns(ns, CLONE_NEWNS) != 0) _exit(1);
+			if (unshare(CLONE_NEWNS) != 0) _exit(2);
+			_exit(setns(ns, CLONE_NEWNS) == -1 && errno == EPERM ? 0 : 3);
+		}
+		if (c < 0 || waitpid(c, &status, 0) != c || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return 54;
+	}
+	if (setns(0, CLONE_NEWNS) != -1) return 55;
+	close(ns);
+	/* for a later `--join` run */
+	if (mount("tmpfs", "/run", "tmpfs", 0, 0) != 0 || touch("/run/joined") != 0) return 56;
 	return 42;
 }

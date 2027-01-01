@@ -342,6 +342,12 @@ static std::vector<std::string> binds(const Layout& l) {
         out.push_back("-b");
         out.push_back(l.cpuinfo + ":/proc/cpuinfo:ro");
     }
+    // Read-only as on a phone: Android 14 and later refuse to run an app
+    // whose APK is writable
+    for (const char* dir : {"/system", "/vendor"}) {
+        out.push_back("-b");
+        out.push_back(l.rootfs + dir + ":" + dir + ":ro");
+    }
     return out;
 }
 
@@ -500,7 +506,7 @@ bool Instance::resume() {
 }
 
 std::vector<std::string> Instance::exec_argv(const std::vector<std::string>& argv) const {
-    std::vector<std::string> out = {cfg_.lib_dir + "/libtawcroot.so", "-r", layout_.rootfs, "--owners"};
+    std::vector<std::string> out = {cfg_.lib_dir + "/libtawcroot.so", "-r", layout_.rootfs, "--join", "--owners"};
     for (const auto& b : binds(layout_)) out.push_back(b);
     for (const char* a : {"--", "/system/bin/sh", "-c", "exec \"$@\"", "sh"}) out.push_back(a);
     out.insert(out.end(), argv.begin(), argv.end());

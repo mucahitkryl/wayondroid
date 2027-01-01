@@ -44,7 +44,6 @@
 #define USAGE_GPU_ANY (0xf00u | USAGE_HW_FB | 0x10000u | 0x1000000u)
 
 /* virgl formats and binds, as gfxstream reads them */
-#define VIRGL_B8G8R8A8 1
 #define VIRGL_B5G6R5 7
 #define VIRGL_R8 64
 #define VIRGL_R8G8B8A8 67
@@ -93,12 +92,11 @@ static int format_info(int format, struct format_info* out) {
     switch (format) {
     case FMT_RGBA_8888: *out = (struct format_info){VIRGL_R8G8B8A8, FOURCC('A', 'B', '2', '4'), 4}; return 0;
     case FMT_RGBX_8888: *out = (struct format_info){VIRGL_R8G8B8X8, FOURCC('X', 'B', '2', '4'), 4}; return 0;
-    case FMT_BGRA_8888: *out = (struct format_info){VIRGL_B8G8R8A8, FOURCC('A', 'R', '2', '4'), 4}; return 0;
     case FMT_RGB_565: *out = (struct format_info){VIRGL_B5G6R5, FOURCC('R', 'G', '1', '6'), 2}; return 0;
     case FMT_RGBA_FP16: *out = (struct format_info){VIRGL_R16G16B16A16_FLOAT, FOURCC('A', 'B', '4', 'H'), 8}; return 0;
     case FMT_RGBA_1010102: *out = (struct format_info){VIRGL_R10G10B10A2, FOURCC('A', 'B', '3', '0'), 4}; return 0;
-    /* No R_8: it is optional, and Adreno drivers without an AHardwareBuffer
-     * format for it fail the ColorBuffer, which aborts vine_kumquat */
+    /* No R_8 or BGRA_8888: Adreno drivers without an AHardwareBuffer format
+     * for them fail the ColorBuffer, which aborts vine_kumquat */
     case FMT_YV12: *out = (struct format_info){VIRGL_YV12, FOURCC('Y', 'V', '1', '2'), 0}; return 0;
     case FMT_YCBCR_420_888: *out = (struct format_info){VIRGL_NV12, FOURCC('N', 'V', '1', '2'), 0}; return 0;
     case FMT_BLOB: *out = (struct format_info){VIRGL_R8, 0, 1}; return 0;

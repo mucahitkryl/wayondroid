@@ -6,6 +6,8 @@
 long tawcroot_mounts_setup(void);
 /* --exec-child: map the session's table again. */
 void tawcroot_mounts_attach(void);
+/* --join: a process outside the session sees its mounts, if there is one. */
+void tawcroot_mounts_join(void);
 /* Mirror the shared table into this process's bind table if it moved.
  * Cheap when it has not; called on every path translation. */
 void tawcroot_mounts_sync(void);
@@ -13,6 +15,15 @@ void tawcroot_mounts_sync(void);
 /* unshare(CLONE_NEWNS): this process (and later forks and execs) moves
  * to a private copy of its mount table. 0 or -errno. */
 long tawcroot_mounts_unshare(void);
+
+/* Whether an unshare(CLONE_NEWNS) by this process keeps its table, see
+ * mounts.c. */
+int tawcroot_mounts_init_peer(void);
+/* What the link reads as if not the kernel's answer, else NULL. */
+const char *tawcroot_mounts_ns_link(const char *path);
+/* setns(2) to a handle from /proc/self/ns/mnt: 0 if it names the
+ * caller's namespace, else -EPERM. */
+long tawcroot_mounts_setns(int fd);
 
 /* mount(2)/umount2(2) in an init session. Guest pointers. */
 long tawcroot_mounts_mount(const char *source, const char *target,

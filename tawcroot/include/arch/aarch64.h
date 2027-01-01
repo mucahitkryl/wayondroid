@@ -49,6 +49,13 @@ static inline void tawcroot_arch_restart(ucontext_t *uc)
 	uc->uc_mcontext.pc -= 4;
 }
 
+/* Before a restart: run `nr` with `d` as its fourth argument instead. */
+static inline void tawcroot_arch_replace_call(ucontext_t *uc, int nr, long d)
+{
+	uc->uc_mcontext.regs[8] = (unsigned long)nr;
+	uc->uc_mcontext.regs[3] = (unsigned long)d;
+}
+
 static inline uintptr_t tawcroot_arch_resume_pc(const ucontext_t *uc)
 {
 	return (uintptr_t)uc->uc_mcontext.pc;

@@ -24,6 +24,7 @@
 #include <asm/unistd.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
+#include <linux/xfrm.h>
 #include "cgroup.h"
 #include "errno_neg.h"
 #include "fdtab.h"
@@ -75,7 +76,11 @@
 #define NE_LINKS 2
 #define NE_ADDRS 32
 #define NE_SUBS 64
+/* NETLINK_XFRM stubs have their port ids from here up: IPsec has nothing
+ * to flush, and no state can be added, as on a kernel without it. */
+#define NE_XFRM_PORTS 0xc0000000u
 #define NE_MAX_IOV 16
+#define NE_MAX_WRITEV 32  /* netd sends a rule as some 20 parts */
 #define NE_OUT_CAP TAWCROOT_PATH_SCRATCH_SIZE
 
 struct ne_link { int32_t index; uint32_t flags, mtu; uint16_t type; uint8_t mac[6]; char name[16]; };
@@ -590,6 +595,11 @@ static void rt_request(struct ne_state *s, const struct nlmsghdr *h, struct ne_o
 	if (t < RTM_BASE) return;  /* NOOP, ERROR, DONE, OVERRUN */
 	int dump = (h->nlmsg_flags & NLM_F_DUMP) != 0;
 	long err = 0;
+	if (o->port >= NE_XFRM_PORTS) {
+		if (t != XFRM_MSG_FLUSHSA && t != XFRM_MSG_FLUSHPOLICY) err = TAWC_EOPNOTSUPP;
+		if (err || (h->nlmsg_flags & NLM_F_ACK)) out_ack(o, h, err);
+		return;
+	}
 	switch (t) {
 	case RTM_GETLINK:
 		err = rt_getlink(s, h, o);
@@ -627,7 +637,6 @@ static void rt_request(struct ne_state *s, const struct nlmsghdr *h, struct ne_o
 
 static long gather(struct ne_iov *iov, uint64_t giov, uint64_t n)
 {
-	if (n > NE_MAX_IOV) return TAWC_EMSGSIZE;
 	if (n && tawc_copy_from_guest(iov, (size_t)n * sizeof *iov, (const void *)(uintptr_t)giov) < 0)
 		return TAWC_EFAULT;
 	return (long)n;
@@ -753,7 +762,9 @@ static uint32_t get_groups(uint32_t port)
 
 long tawcroot_netemu_socket(long domain, long type, long proto)
 {
-	if (!enabled() || domain != NE_NETLINK || proto != NETLINK_ROUTE) return TAWC_ENOSYS;
+	if (!enabled() || domain != NE_NETLINK || (proto != NETLINK_ROUTE && proto != NETLINK_XFRM))
+		return TAWC_ENOSYS;
+	const uint32_t high = proto == NETLINK_XFRM ? NE_XFRM_PORTS : 0x80000000u;
 	long fd = TAWC_RAW(TAWC_SYS_socket, NE_UNIX, (type & ~0xfL) | NE_DGRAM, 0, 0, 0, 0);
 	if (fd < 0) return fd;
 	struct ne_map m;
@@ -761,13 +772,13 @@ long tawcroot_netemu_socket(long domain, long type, long proto)
 	if (e < 0) { tawc_close((int)fd); return e; }
 	/* Like the kernel: the first socket gets the process id, later
 	 * ones a distinct high id. */
-	uint32_t port = (uint32_t)tawc_getpid();
+	uint32_t port = proto == NETLINK_XFRM ? high | (++m.s->next_port & 0x3fffffffu) : (uint32_t)tawc_getpid();
 	for (int i = 0; i < 64; ++i) {
 		struct ne_un un;
 		long len = stub_addr(&un, port);
 		e = TAWC_RAW(TAWC_SYS_bind, fd, (long)&un, len, 0, 0, 0);
 		if (e != TAWC_EADDRINUSE) break;
-		port = 0x80000000u | (++m.s->next_port & 0x7fffffffu);
+		port = high | (++m.s->next_port & 0x3fffffffu);
 	}
 	/* A reused id must not inherit a dead socket's groups. */
 	for (int i = 0; !e && i < NE_SUBS; ++i)
@@ -867,6 +878,7 @@ long tawcroot_netemu_call(const tawcroot_syscall_args *a, ucontext_t *uc)
 	case TAWC_SYS_sendmsg:
 		if (!a->b || tawc_copy_from_guest(&mh, sizeof mh, (const void *)(uintptr_t)a->b) < 0)
 			return TAWC_EFAULT;
+		if (mh.iovlen > NE_MAX_IOV) return TAWC_EMSGSIZE;
 		n = gather(iov, mh.iov, mh.iovlen);
 		if (n < 0) return n;
 		return nl_write(a->a, port, iov, (int)n);
@@ -881,6 +893,7 @@ long tawcroot_netemu_call(const tawcroot_syscall_args *a, ucontext_t *uc)
 	case TAWC_SYS_recvmsg: {
 		if (!a->b || tawc_copy_from_guest(&mh, sizeof mh, (const void *)(uintptr_t)a->b) < 0)
 			return TAWC_EFAULT;
+		if (mh.iovlen > NE_MAX_IOV) return TAWC_EMSGSIZE;
 		n = gather(iov, mh.iov, mh.iovlen);
 		if (n < 0) return n;
 		long r = nl_recv(a->a, iov, (int)n, a->c, &mh, 0, 0, uc);
@@ -890,6 +903,17 @@ long tawcroot_netemu_call(const tawcroot_syscall_args *a, ucontext_t *uc)
 	}
 	}
 	return TAWC_ENOSYS;
+}
+
+long tawcroot_netemu_writev(const tawcroot_syscall_args *a, ucontext_t *uc)
+{
+	(void)uc;
+	uint32_t port = enabled() ? stub_port(a->a) : 0;
+	if (!port) return TAWC_RAW(__NR_writev, a->a, a->b, a->c, 0, 0, 0);
+	struct ne_iov iov[NE_MAX_WRITEV];
+	if (a->c < 0 || a->c > NE_MAX_WRITEV) return a->c < 0 ? TAWC_EINVAL : TAWC_EMSGSIZE;
+	long n = gather(iov, (uint64_t)a->b, (uint64_t)a->c);
+	return n < 0 ? n : nl_write(a->a, port, iov, (int)n);
 }
 
 long tawcroot_netemu_read(const tawcroot_syscall_args *a, ucontext_t *uc)
@@ -1241,7 +1265,8 @@ long tawcroot_netemu_setup(void)
 
 	/* Stub reads and writes go by fd, above the floor; setsockopt
 	 * everywhere (SO_MARK). */
-	if ((e = tawcroot_install_fd_floor_filter(TAWC_SYS_read, 0)) < 0) return e;
+	if ((e = tawcroot_install_fd_floor_filter(TAWC_SYS_read, 0)) < 0 ||
+	    (e = tawcroot_install_fd_floor_filter(__NR_writev, 0)) < 0) return e;
 	if (!(ns->session & TAWC_NS_CG_WRITE_TRAP)) {
 		if ((e = tawcroot_install_fd_floor_filter(TAWC_SYS_write, 0)) < 0) return e;
 		ns->session |= TAWC_NS_CG_WRITE_TRAP;

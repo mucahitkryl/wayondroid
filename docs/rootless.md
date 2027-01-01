@@ -215,7 +215,9 @@ rootfs directory, with a per-instance writable `data` dir.
   `ramdisk.img`, `container/namespace_manager.cpp:593`).
 - The extractors read ext4 (extents, linear and htree directories,
   fast/slow symlinks, mode/uid/gid) and EROFS (LZ4). `.apex` modules are
-  unpacked into the flattened layout. Non-root owners go straight into the
+  unpacked into `/system/vine_apex`, which `vine_apex_mount` binds to `/apex`
+  and `vine_apexd` serves to PackageManager. BPF maps are plain files
+  (`vine_bpf_maps`, `tawcroot/src/bpf.c`). Non-root owners go straight into the
   ownership table (`tawcroot/include/owners_table.h`).
 
 ## ROM builds

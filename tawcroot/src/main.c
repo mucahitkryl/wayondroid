@@ -224,7 +224,7 @@ static __attribute__((noreturn)) void usage(int code)
 	            "  tawcroot-testhost -r ROOTFS [-b SRC:DST[:ro]]...\n");
 #else
 	tawc_io_str("tawcroot: usage:\n"
-	            "  tawcroot -r ROOTFS [--host-user] [--init [--all-caps] [--fake-net]] [--cgroup] [--owners] [-b SRC:DST[:ro]]... -- CMD [ARGS...]\n"
+	            "  tawcroot -r ROOTFS [--host-user] [--init [--all-caps] [--fake-net] | --join] [--cgroup] [--owners] [-b SRC:DST[:ro]]... -- CMD [ARGS...]\n"
 	            "  tawcroot --exec-child <fd>\n");
 #endif
 	tawc_exit_group(code);
@@ -475,6 +475,7 @@ __attribute__((noreturn)) static void prod_main(int argc, char **argv)
 	int         cgroup    = 0;
 	int         fake_net  = 0;
 	int         owners    = 0;
+	int         join      = 0;
 
 	int i = 1;
 	while (i < argc) {
@@ -497,6 +498,9 @@ __attribute__((noreturn)) static void prod_main(int argc, char **argv)
 			i++;
 		} else if (tawc_streq(argv[i], "--cgroup")) {
 			cgroup = 1;
+			i++;
+		} else if (tawc_streq(argv[i], "--join")) {
+			join = 1;
 			i++;
 		} else if (tawc_streq(argv[i], "--owners")) {
 			owners = 1;
@@ -527,7 +531,7 @@ __attribute__((noreturn)) static void prod_main(int argc, char **argv)
 		tawc_io_str("tawcroot: --init setup failed\n");
 		tawc_exit_group(96);
 	}
-	if ((all_caps || fake_net) && !init) usage(2);
+	if (((all_caps || fake_net) && !init) || (join && init)) usage(2);
 	if (fake_net && tawcroot_netemu_setup() < 0) {
 		tawc_io_str("tawcroot: --fake-net setup failed\n");
 		tawc_exit_group(96);
@@ -535,6 +539,7 @@ __attribute__((noreturn)) static void prod_main(int argc, char **argv)
 	if (all_caps) tawcroot_namespace_all_caps();
 	/* Without a store there is no mount table and mount(2) stays EPERM. */
 	if (init) (void)tawcroot_mounts_setup();
+	if (join) tawcroot_mounts_join();
 	if (init) tawcroot_uts_setup();
 	if (init) tawcroot_namespace_ids_setup();
 	if (owners && tawcroot_owners_setup() < 0) {

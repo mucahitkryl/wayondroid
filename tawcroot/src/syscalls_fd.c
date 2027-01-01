@@ -16,12 +16,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <asm/unistd.h>
 #include <sys/stat.h>
 
 #include "dirent_filter.h"
 #include "dispatch.h"
 #include "errno_neg.h"
 #include "binder.h"
+#include "blocking.h"
 #include "gamepad.h"
 #include "netemu.h"
 #include "fdtab.h"
@@ -757,8 +759,28 @@ static long handle_ioctl(const tawcroot_syscall_args *args, ucontext_t *uc)
 	                args->d, args->e, args->f);
 }
 
+/* epoll_pwait2 is new in Linux 5.11; Android 16's BufferQueue spins when
+ * it is missing. The guest's instruction runs again as an epoll_pwait, so
+ * the wait happens outside the handler with the guest's signals live. The
+ * timeout is rounded up to whole milliseconds. */
+static long handle_epoll_pwait2(const tawcroot_syscall_args *args, ucontext_t *uc)
+{
+	if (!uc) return TAWC_ENOSYS;
+	struct { int64_t sec, nsec; } ts;
+	long ms = -1;
+	if (args->d) {
+		long e = tawc_copy_from_guest(&ts, sizeof ts, (const void *)(uintptr_t)args->d);
+		if (e < 0) return e;
+		if (ts.sec < 0 || ts.nsec < 0 || ts.nsec >= 1000000000) return TAWC_EINVAL;
+		ms = ts.sec > 2000000 ? 2000000000 : ts.sec * 1000 + (ts.nsec + 999999) / 1000000;
+	}
+	tawcroot_arch_replace_call(uc, __NR_epoll_pwait, ms);
+	return TAWC_ERESTARTSYS;
+}
+
 void tawcroot_fd_register(void)
 {
+	tawcroot_dispatch_install(441 /*epoll_pwait2*/, handle_epoll_pwait2);
 	tawcroot_dispatch_install(TAWC_SYS_close,       handle_close);
 	tawcroot_dispatch_install(TAWC_SYS_close_range, handle_close_range);
 	tawcroot_dispatch_install(TAWC_SYS_dup,         handle_dup);

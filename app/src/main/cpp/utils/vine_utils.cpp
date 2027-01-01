@@ -207,6 +207,8 @@ static bool remove_tree(const std::string& path, dev_t root_dev, bool keep_root)
     if (!S_ISDIR(st.st_mode)) return unlink(path.c_str()) == 0 || errno == ENOENT;
     if (st.st_dev != root_dev) return true; // never descend into another filesystem (e.g. a stale mount)
 
+    // Guests have directories their owner may not write (Android 16's /data/user)
+    if ((st.st_mode & 0700) != 0700) chmod(path.c_str(), (st.st_mode & 07777) | 0700);
     DIR* d = opendir(path.c_str());
     if (!d) return false;
     bool ok = true;

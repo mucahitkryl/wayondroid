@@ -2,7 +2,7 @@
 
 Son güncelleme: 1 Ocak 2027. İlgili iş: [Issue #2](https://github.com/mucahitkryl/wayondroid/issues/2).
 
-Android 17 misafiri henüz açılmadı. Bu belge eldeki imajları, motorda gereken değişiklikleri ve seçilen yolu anlatır.
+Android 17 misafiri henüz açılmadı, çünkü ARM64 imajı yok. Aynı düzeni kullanan **Android 16 ARM64 imajı Galaxy S22'de root olmadan açılıyor**: ana ekran, Ayarlar ve internet çalışıyor. Bu belge eldeki imajları, motorda gereken değişiklikleri ve seçilen yolu anlatır.
 
 ## İmaj kaynakları
 
@@ -25,25 +25,38 @@ Tam derleme için yaklaşık 300-400 GB boş SSD ve 32-64 GB RAM gerekiyor. Geli
 |---|---|---|---|
 | Sistem imajı | ext4 | EROFS, LZ4 | Yapıldı: `rootless/erofs_extract.c` |
 | Modüller (APEX) | Açılmış klasör | `.apex` dosyası; apexd loop ve device-mapper ile bağlıyor | Açma yapıldı: `rootless/rootless_apex.cpp` |
-| apexd | Gerekmiyor | init `apexd.status` bekliyor; linkerconfig `/apex/apex-info-list.xml` okuyor; PackageManager `apexservice` çağırıyor | Yapılacak: root istemeyen bir yerine geçen hizmet |
-| Binder | Var | Dondurma komutları (`BINDER_FREEZE`, `BC_REQUEST_FREEZE_NOTIFICATION` ve yanıtları) yok | Yapılacak; libbinder dondurma bildirimini özellik dosyasından denetliyor |
-| BPF | Gerekmiyor | `netbpfload` ve ağ modülü bekliyor | Waydroid yamaları BPF'siz açılışı destekliyor; denenecek |
-| Grafik | HWC 2.1, `vine` gralloc | Resmî 23.2 dalı SurfaceFlinger yerine kendi birleştiricisini de sunuyor | Denenecek |
-| lmkd, vold araya girme | Android 13 arayüzü | Değişmiş olabilir | İncelenecek |
-| `rootless_prep` ayarları | LineageOS 20'ye göre | Dosya adları ve VINTF farklı | İncelenecek |
+| apexd | Gerekmiyor | init `apexd.status` bekliyor; linkerconfig `/apex/apex-info-list.xml` okuyor; PackageManager `apexservice` çağırıyor | Yapıldı: modüller `/system/vine_apex` altına açılıyor, `vine_apex_mount` bunu `/apex` olarak bağlıyor, `vine_apexd` `apexservice`'i sunuyor |
+| Binder | Var | Dondurma komutları (`BINDER_FREEZE`, `BC_REQUEST_FREEZE_NOTIFICATION` ve yanıtları) yok | Yapılacak; Android 16 bunlarsız açılıyor |
+| BPF | Gerekmiyor | `netbpfload`, netd ve ağ modülü bekliyor | Yapıldı: `vine_bpf_maps` imajın `.o` dosyalarındaki haritaları dosya olarak kuruyor, tawcroot `bpf(2)` harita komutlarını bunların üzerinde yürütüyor. Programlar yüklenmiyor: uygulama başına ağ sayacı ve ağ kısıtlaması çalışmaz |
+| Grafik | HWC 2.1, `vine` gralloc | Aynı yol çalışıyor; imajda yazılımsal Vulkan sürücüsü yok | GPU açıkken çalışıyor. GPU kütüphanesi için `05-promoted-command-names.patch` gerekli. GPU'suz kip için kendi Lavapipe derlememiz gerekecek |
+| lmkd, vold araya girme | Android 13 arayüzü | Açılışı engellemiyor | Ayrıntılı incelenecek |
+| `rootless_prep` ayarları | LineageOS 20'ye göre | Ek ayarlar gerekti (aşağıda) | Android 16 için yapıldı |
+
+## Android 16 açılışında aşılan engeller
+
+- **Bağlama ad alanları:** init, önyükleme ve asıl ad alanının farklı kimlikte olmasını bekliyor. Aynı görününce netd hiç başlamıyordu.
+- **Salt okunur bölümler:** Android 14'ten beri yazılabilir APK ve DEX dosyaları yüklenmiyor. `/system`, `/vendor` ve `/apex` artık misafire salt okunur bağlanıyor, Android 13'te de.
+- **Yeni sistem çağrıları:** `epoll_pwait2`, sahte ağda `writev` ve XFRM soketi.
+- **init hizmetleri:** ueventd ve imajın bpfloader'ı yerine bizimkiler geçiyor; tuş birleşimi dinleyen hizmetlerin `keycodes` satırları siliniyor, çünkü init giriş borularında takılıyordu.
+- **Grafik:** Adreno'da karşılığı olmayan BGRA tamponları reddediliyor; Vulkan 1.1 sürücüsünde çekirdek adı bulunmayan komutlar KHR/EXT adıyla aranıyor.
+- **Düşük bellek kipi:** İmaj 2 GB'lık kart için hazırlanmış. RAM sınırı yoksa veya en az 2 GB ise kapatılıyor; açıkken SystemUI çöküyordu.
+
+Bilinen eksikler: `wpa_supplicant` ve `mdnsd`, 1024'ün üzerindeki dosya numaralarında kapanıyor; `iptables-restore` çağrıları başarısız olup açılışı birkaç saniye uzatıyor.
 
 ## Doğrulananlar
+
+Galaxy S22'de Android 16 imajı (LineageOS 23.2), GPU açık: `boot_completed=1`, kurulum ekranı, ana ekran, Ayarlar, DNS ve HTTPS. Ses, dokunma, veri kalıcılığı ve uzun süreli kullanım henüz denenmedi. Aynı sürümle Android 13 hem GPU hem yazılımsal grafikle açıldı.
+
 
 Galaxy S22'de, kurulu paketlere dokunmadan, geçici bir klasörde:
 
 - Android 17 emülatör imajının (x86_64, EROFS) sistem ve vendor bölümleri yaklaşık 3 saniyede çıkarıldı. İçindeki 38 modülün hepsi açıldı. Çıkan 160 APK, JAR ve APEX ile modüllerin içindeki 102 APK ve JAR arşiv denetiminden (CRC) geçti.
 - Telefonun kendi 39 modülü açıldı, dördü sıkıştırılmış (`.capex`). Telefonun fabrika sürümünü kullandığı 16 modülün okunabilen dosyaları, Android'in bağladığıyla aynı. Diğer 23 modül telefonda güncellendiği için karşılaştırılamadı.
 
-Bunlar yalnızca imajın doğru açıldığını gösterir. x86_64 imaj telefonda çalıştırılamaz; açılış ancak bir ARM64 imajla denenebilir.
+Android 17 için bunlar yalnızca imajın doğru açıldığını gösterir. x86_64 imaj telefonda çalıştırılamaz; açılış ancak bir ARM64 imajla denenebilir.
 
 ## Sıradaki adımlar
 
-1. apexd'nin yerine geçen hizmet ve `apex-info-list.xml`.
-2. Android 16 ARM64 imajıyla `servicemanager`, zygote ve `system_server` açılışı.
-3. Binder dondurma komutları, grafik ve ağ.
-4. Android 17 ARM64 derlemesi ve aynı testler; Android 13 açılışının bozulmadığının kontrolü.
+1. Android 16'da dokunma, ses, veri kalıcılığı ve performans.
+2. Binder dondurma komutları ve bilinen eksikler.
+3. Android 17 ARM64 derlemesi ve aynı testler; Android 13 açılışının bozulmadığının kontrolü.

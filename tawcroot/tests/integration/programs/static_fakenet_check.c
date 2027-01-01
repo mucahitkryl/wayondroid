@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <linux/netlink.h>
@@ -19,6 +20,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -44,6 +46,11 @@ static int request(int fd, int type, int flags, const void *body, size_t len)
 	h->nlmsg_seq = seq++;
 	memcpy(NLMSG_DATA(h), body, len);
 	struct sockaddr_nl k = { .nl_family = AF_NETLINK };
+	if (seq & 1) {  /* as netd does */
+		struct iovec v[2] = { { buf, sizeof *h }, { buf + sizeof *h, h->nlmsg_len - sizeof *h } };
+		return connect(fd, (struct sockaddr *)&k, sizeof k) == 0 &&
+			writev(fd, v, 2) == (ssize_t)h->nlmsg_len ? 0 : -1;
+	}
 	return sendto(fd, buf, h->nlmsg_len, 0, (struct sockaddr *)&k, sizeof k) == (ssize_t)h->nlmsg_len ? 0 : -1;
 }
 
@@ -265,5 +272,19 @@ int main(void)
 	if (addr_req(nl, RTM_DELADDR, "10.0.2.15", 24) != 0) return 20;
 	if (!heard(mon, RTM_DELADDR, RTMGRP_IPV4_IFADDR)) return 20;
 	if (eth_addr(inet, ip) == 0) return 21;
+
+	/* IPsec: netd flushes it, and can't add any. */
+	int xs = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_XFRM);
+	if (xs < 0) return 22;
+	for (int i = 0; i < 2; ++i) {
+		struct nlmsghdr f = { .nlmsg_len = sizeof f, .nlmsg_type = i ? 0x10 /* NEWSA */ : 0x1d /* FLUSHPOLICY */,
+			.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK };
+		if (write(xs, &f, sizeof f) != sizeof f) return 23;
+		n = read(xs, buf, sizeof buf);
+		if (n <= 0 || !NLMSG_OK(h, (size_t)n) || h->nlmsg_type != NLMSG_ERROR ||
+		    ((struct nlmsgerr *)NLMSG_DATA(h))->error != (i ? -EOPNOTSUPP : 0))
+			return 24;
+	}
+	close(xs);
 	return 42;
 }

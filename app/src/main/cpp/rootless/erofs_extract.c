@@ -13,6 +13,7 @@
 #include "ext4_extract.h"
 
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdlib.h>
 
 #include "extract_owners.h"
@@ -327,7 +328,7 @@ static int read_compressed(struct fs *fs, const struct inode *in, sink_fn sink, 
         bytes = x.packed2 * 2 + (x.count - x.packed2) * 4;
     }
     x.base = x.start & ~31ull;
-    x.len = (x.start + bytes + 31 & ~31ull) - x.base;
+    x.len = ((x.start + bytes + 31) & ~31ull) - x.base;
     if (x.base < fs->image_size && x.len > fs->image_size - x.base) x.len = fs->image_size - x.base;
     x.data = malloc((size_t)x.len);
     if (!x.data) return fail(fs, "out of memory");

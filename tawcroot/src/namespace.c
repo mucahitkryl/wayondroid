@@ -12,6 +12,7 @@
 #include "mounts.h"
 #include "uts.h"
 #include "ports.h"
+#include "bpf.h"
 #include "chroot.h"
 #include "dispatch.h"
 #include "errno_neg.h"
@@ -430,7 +431,7 @@ long tawcroot_namespace_init_session(void)
     /* A real init starts with every capability; services drop from
      * there. Emulated like a user namespace's (namespace_cap). */
     struct tawc_namespace *ns = &tawcroot_namespace;
-    static const int init_lazy[] = { TAWC_SYS_fstatfs, TAWC_SYS_uname, __NR_sethostname, __NR_setdomainname,
+    static const int init_lazy[] = { __NR_bpf, TAWC_SYS_fstatfs, TAWC_SYS_uname, __NR_sethostname, __NR_setdomainname,
                                      __NR_setrlimit, __NR_prlimit64 };
     r = tawcroot_install_lazy_filter(init_lazy, sizeof init_lazy / sizeof init_lazy[0]);
     if (r) return r;
@@ -513,12 +514,20 @@ static long unshare_namespace(const tawcroot_syscall_args *a, ucontext_t *uc)
      * imply CLONE_FS. */
     if (flags & ~(CLONE_NEWUSER | CLONE_NEWNET | CLONE_FS | (init ? CLONE_NEWNS : 0)))
         return init ? TAWC_EPERM : TAWC_EINVAL;
+    if (flags == CLONE_NEWNS && tawcroot_mounts_init_peer()) return 0;
     if (flags & CLONE_NEWNS) flags |= CLONE_FS;
     long result = (flags & CLONE_FS) ? TAWC_RAW(TAWC_SYS_unshare, CLONE_FS, 0, 0, 0, 0, 0) : 0;
     if (!result && (flags & CLONE_FS)) tawcroot_fs_detach();
     if (!result && (flags & CLONE_NEWNS)) result = tawcroot_mounts_unshare();
     if (!result && (flags & CLONE_NEWUSER)) result = new_user();
     return result;
+}
+
+static long setns_namespace(const tawcroot_syscall_args *a, ucontext_t *uc)
+{
+    (void)uc;
+    if (a->b && a->b != CLONE_NEWNS) return TAWC_EPERM;
+    return tawcroot_mounts_setns((int)a->a);
 }
 
 static long namespace_pid(const tawcroot_syscall_args *a, ucontext_t *uc)
@@ -932,9 +941,11 @@ void tawcroot_namespace_register(void)
 {
     tawcroot_dispatch_install(TAWC_SYS_clone, clone_namespace);
     tawcroot_dispatch_install(TAWC_SYS_unshare, unshare_namespace);
+    tawcroot_dispatch_install(TAWC_SYS_setns, setns_namespace);
     tawcroot_dispatch_install_lazy(TAWC_SYS_getpid, namespace_pid);
     tawcroot_dispatch_install_lazy(TAWC_SYS_getppid, namespace_pid);
     tawcroot_dispatch_install(__NR_capget, namespace_cap);
+    tawcroot_dispatch_install_lazy(__NR_bpf, tawcroot_bpf);
     tawcroot_dispatch_install(__NR_capset, namespace_cap);
     tawcroot_dispatch_install_lazy(__NR_setrlimit, namespace_rlimit);
     tawcroot_dispatch_install_lazy(__NR_prlimit64, namespace_rlimit);

@@ -114,8 +114,33 @@ std::string with_service_option(const std::string& rc, const std::string& servic
     return rc.substr(0, end + 1) + "    " + option + "\n" + rc.substr(end + 1);
 }
 
+// A service with a key combination makes init open every node in /dev/input,
+// where the hwcomposer's FIFOs block it for good.
+// Key presses never reach init here anyway.
+bool drop_keycodes(const std::string& dir, std::string* error) {
+    DIR* d = opendir(dir.c_str());
+    if (!d) return true;
+    bool ok = true;
+    while (const dirent* e = ok ? readdir(d) : nullptr) {
+        const std::string path = dir + "/" + e->d_name;
+        if (!is_regular_file(path)) continue;
+        const auto text = read_file(path);
+        if (!text || text->find("keycodes") == std::string::npos) continue;
+        std::string out;
+        for (size_t at = 0, end; at < text->size(); at = end) {
+            end = text->find('\n', at);
+            end = end == std::string::npos ? text->size() : end + 1;
+            const size_t word = text->find_first_not_of(" \t", at);
+            if (word >= end || text->compare(word, 9, "keycodes ") != 0) out.append(*text, at, end - at);
+        }
+        if (out != *text) ok = write_mode(path, out, 0644, error);
+    }
+    closedir(d);
+    return ok;
+}
+
 // The rc that adapts init's services to an app sandbox
-std::string rootless_rc(bool own_audio_hal, bool gpu, int ram_mb) {
+std::string rootless_rc(bool own_audio_hal, bool gpu, int ram_mb, bool own_apexd) {
     std::string rc =
         // lmkd needs PSI or memcg, both closed to apps: vine_lmkd kills
         // by system_server's priorities, within the instance's RAM
@@ -175,6 +200,52 @@ std::string rootless_rc(bool own_audio_hal, bool gpu, int ram_mb) {
         // The engine's boot signal, in its /run/user/1000
         "on property:sys.boot_completed=1\n"
         "    write /run/user/1000/boot_completed 1\n";
+    if (own_apexd) {
+        rc += "\n"
+              "service apexd /system/bin/vine_apexd\n"
+              "    class core\n"
+              "    user root\n"
+              "    group system\n"
+              "    oneshot\n"
+              "    disabled\n"
+              "    override\n"
+              "\n"
+              "service apexd-bootstrap /system/bin/vine_apex_mount\n"
+              "    user root\n"
+              "    group system\n"
+              "    oneshot\n"
+              "    disabled\n"
+              "    override\n"
+              "\n"
+              "service apexd-snapshotde /system/bin/vine_apexd --snapshotde\n"
+              "    user root\n"
+              "    group system\n"
+              "    oneshot\n"
+              "    disabled\n"
+              "    override\n"
+              "\n"
+              // It can neither make device nodes nor trigger uevents here,
+              // and Waydroid's mounts a sysfs of its own or aborts
+              "service ueventd /system/bin/true\n"
+              "    user root\n"
+              "    oneshot\n"
+              "    disabled\n"
+              "    override\n"
+              "\n"
+              "on early-init\n"
+              "    setprop ro.cold_boot_done true\n"
+              "\n"
+              // Apps may not use BPF: ours makes the maps, which tawcroot
+              // emulates, and unlike the image's doesn't reboot when it fails
+              "service bpfloader /system/bin/vine_bpf_maps /apex/com.android.tethering/etc/bpf/mainline /system/etc/bpf\n"
+              "    user root\n"
+              "    oneshot\n"
+              "    disabled\n"
+              "    override\n"
+              "\n"
+              "on load-bpf-programs\n"
+              "    setprop bpf.progs_loaded 1\n";
+    }
     if (own_audio_hal) {
         // The image's audio HAL service is 32-bit only; its 64-bit
         // implementations are served by our passthrough service
@@ -198,11 +269,14 @@ std::string rootless_rc(bool own_audio_hal, bool gpu, int ram_mb) {
 // android_wlegl, so frames stay on the GPU. zygote must not preload the
 // driver, or its kumquat socket leaks into every fork and zygote's fd
 // check aborts.
-std::string waydroid_prop(int dpi, bool gpu) {
+std::string waydroid_prop(int dpi, bool gpu, int ram_mb) {
     return std::string(gpu ? "ro.hardware.gralloc=vine\n" : "ro.hardware.gralloc=default\n") +
            "ro.hardware.egl=angle\n" +
            (gpu ? "ro.hardware.vulkan=gfxstream\nro.vendor.vine.gpu=1\nro.zygote.disable_gl_preload=true\n" : "ro.hardware.vulkan=lvp\n") +
-           "sys.use_memfd=true\n"
+           "sys.use_memfd=true\n" +
+           // An image for a small board says so, and then has no split
+           // screen; SystemUI crashes if it still declares freeform windows
+           (ram_mb == 0 || ram_mb >= 2048 ? "ro.config.low_ram=false\n" : "") +
            // Codec2 takes linear buffers from DMA-BUF heaps, which apps
            // can't open: gralloc blobs instead (ION | BUFFERQUEUE | BLOB)
            "debug.stagefright.c2-poolmask=851968\n"
@@ -453,7 +527,8 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
     if (DIR* d = opendir((R + "/system/apex").c_str())) {
         while (dirent* e = readdir(d)) {
             const std::string n = e->d_name;
-            if (n == "." || n == "..") continue;
+            // (.apex files were unpacked at extraction, see rootless_apex.h)
+            if (n == "." || n == ".." || !is_directory(R + "/system/apex/" + n)) continue;
             struct stat st{};
             const std::string link = R + "/apex/" + n;
             if (lstat(link.c_str(), &st) != 0 && symlink(("/system/apex/" + n).c_str(), link.c_str()) != 0) {
@@ -514,6 +589,13 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
     if (!is_regular_file(R + "/vendor/bin/hw/android.hardware.media.omx@1.0-service") &&
         !drop_vendor_hals(R, {"android.hardware.media.omx"}, error))
         return false;
+    // Modules unpacked from .apex files: apexd can't mount them, ours
+    // reports them
+    const bool own_apexd = is_regular_file(R + kUnpackedApexes + "/apex-info-list.xml");
+    if (own_apexd && (!copy_mode(o.lib_dir + "/libvine_apexd.so", R + "/system/bin/vine_apexd", 0755, error) ||
+                      !copy_mode(o.lib_dir + "/libvine_apex_mount.so", R + "/system/bin/vine_apex_mount", 0755, error) ||
+                      !copy_mode(o.lib_dir + "/libvine_bpf_maps.so", R + "/system/bin/vine_bpf_maps", 0755, error)))
+        return false;
     if (!copy_mode(o.lib_dir + "/libvine_lmkd.so", R + "/system/bin/vine_lmkd", 0755, error)) return false;
     // vold mounts emulated storage only through FUSE: the shim fakes that
     // part over the binds vine-rootless.rc makes
@@ -535,10 +617,16 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
     if (is_regular_file(hw + "/gralloc.default_real.so") &&
         !copy_mode(o.lib_dir + "/libvine_gralloc.so", hw + "/gralloc.default.so", 0644, error))
         return false;
+    // Newer images start this allocator unasked. It needs a DRM device, and
+    // Android prefers it to the gralloc 2 we use. (An rc in /product can't
+    // override a vendor service.)
+    if (!remove_if_exists(R + "/vendor/etc/init/android.hardware.graphics.allocator-service.minigbm_gbm_mesa.rc", error)) return false;
+    for (const char* part : {"/system", "/system/system_ext", "/system/product", "/vendor"})
+        if (!drop_keycodes(R + part + "/etc/init", error)) return false;
     // $R/product is an absolute symlink, its files are in system/product
     const std::string product_init = R + "/system/product/etc/init";
-    if (!mkdirs_or_fail(product_init, error) || !write_mode(product_init + "/vine-rootless.rc", rootless_rc(own_audio_hal, o.gpu, o.ram_mb), 0644, error)) return false;
-    if (!write_mode(R + "/vendor/waydroid.prop", waydroid_prop(o.dpi, o.gpu), 0644, error)) return false;
+    if (!mkdirs_or_fail(product_init, error) || !write_mode(product_init + "/vine-rootless.rc", rootless_rc(own_audio_hal, o.gpu, o.ram_mb, own_apexd), 0644, error)) return false;
+    if (!write_mode(R + "/vendor/waydroid.prop", waydroid_prop(o.dpi, o.gpu, o.ram_mb), 0644, error)) return false;
     if (o.gpu && (!copy_mode(o.lib_dir + "/libvine_vk_gfxstream.so", hw + "/vulkan.gfxstream.so", 0644, error) ||
                   !copy_mode(o.lib_dir + "/libvine_gralloc.so", hw + "/gralloc.vine.so", 0644, error)))
         return false;

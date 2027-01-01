@@ -116,6 +116,17 @@ add_executable(vine_hal_service rootless/hal_service.cpp)
 target_link_libraries(vine_hal_service PRIVATE dl)
 target_link_options(vine_hal_service PRIVATE -pie -static-libstdc++ -Wl,-z,max-page-size=16384)
 
+# Copied into the guest as its apexd on images with .apex modules
+add_executable(vine_apexd rootless/vine_apexd.cpp)
+# Takes only the types of libbinder_ndk (API 29) from its headers
+target_compile_definitions(vine_apexd PRIVATE __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__)
+target_link_libraries(vine_apexd PRIVATE dl)
+target_link_options(vine_apexd PRIVATE -pie -static-libstdc++ -Wl,-z,max-page-size=16384)
+add_executable(vine_apex_mount rootless/vine_apex_mount.c)
+target_link_options(vine_apex_mount PRIVATE -static -Wl,-z,max-page-size=16384)
+add_executable(vine_bpf_maps rootless/vine_bpf_maps.c)
+target_link_options(vine_bpf_maps PRIVATE -static -Wl,-z,max-page-size=16384)
+
 # Copied into the guest as gralloc.vine: gralloc.default with padded buffer heights
 add_library(vine_gralloc SHARED rootless/gralloc_shim.c rootless/gralloc_gpu.c)
 target_compile_options(vine_gralloc PRIVATE -fvisibility=hidden)
@@ -128,7 +139,7 @@ target_compile_options(vine_vold_shim PRIVATE -fvisibility=hidden)
 target_link_libraries(vine_vold_shim PRIVATE dl)
 target_link_options(vine_vold_shim PRIVATE -Wl,-z,max-page-size=16384)
 
-foreach(tool vine_wl vine_lmkd vine_pulse vine_hal_service)
+foreach(tool vine_wl vine_lmkd vine_pulse vine_hal_service vine_apexd vine_apex_mount vine_bpf_maps)
     set_target_properties(${tool} PROPERTIES PREFIX "lib" SUFFIX ".so" OUTPUT_NAME "${tool}")
     if(CMAKE_LIBRARY_OUTPUT_DIRECTORY)
         set_target_properties(${tool} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")

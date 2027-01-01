@@ -64,7 +64,7 @@ static int g_syncing, g_mounting;
 
 static int session(void)
 {
-    return (tawcroot_namespace.session & TAWC_NS_INIT_SESSION) != 0;
+    return (tawcroot_namespace.session & (TAWC_NS_INIT_SESSION | TAWC_NS_JOINED)) != 0;
 }
 
 static long store_path(char *out, const char *name)
@@ -189,6 +189,12 @@ void tawcroot_mounts_attach(void)
         g_tab = 0;
     }
     g_seen = 0;
+}
+
+void tawcroot_mounts_join(void)
+{
+    tawcroot_namespace.session |= TAWC_NS_JOINED;
+    tawcroot_mounts_attach();
 }
 
 /* The new table starts as a copy, so binds need no re-mirroring. The old
@@ -492,8 +498,10 @@ static long do_mount(const char *gsource, const char *gtarget, const char *gtype
     char type[32], source[64];
     if (!gtype || tawc_copy_string_from_guest(type, sizeof type, gtype) < 0) return TAWC_EFAULT;
     /* An empty directory is a faithful tmpfs/ramfs, and enough of an
-     * mqueue (mq_open does not go through the filesystem). */
-    if (!tawc_streq(type, "tmpfs") && !tawc_streq(type, "ramfs") && !tawc_streq(type, "mqueue"))
+     * mqueue (mq_open does not go through the filesystem); maps are
+     * files in a bpf one (bpf.c). */
+    if (!tawc_streq(type, "tmpfs") && !tawc_streq(type, "ramfs") && !tawc_streq(type, "mqueue") &&
+        !tawc_streq(type, "bpf"))
         return missing ? TAWC_ENOENT : TAWC_EPERM;
     if (!gsource || tawc_copy_string_from_guest(source, sizeof source, gsource) < 0)
         (void)tawc_str_copy(source, sizeof source, type);
@@ -813,6 +821,53 @@ static long render(int out, int info)
     return 0;
 }
 
+/* --- namespace handles ---------------------------------------------------- */
+
+#define NS_HANDLE_MAGIC 0x4e534d31
+/* Where init is, once it has taken a handle: see tawcroot_mounts_init_peer. */
+static enum { NS_PLAIN, NS_BOOTSTRAP, NS_DEFAULT } g_init_ns;
+
+/* /proc/self/ns/mnt: SELinux denies apps the real one, so the handle is a
+ * memfd naming the emulated namespace it was opened in. */
+static long ns_open(int flags)
+{
+    if (g_init_ns == NS_PLAIN && tawc_getpid() == tawcroot_namespace.init_pid) g_init_ns = NS_BOOTSTRAP;
+    const uint32_t h[4] = { NS_HANDLE_MAGIC, tawcroot_namespace.mnt_ns[0], tawcroot_namespace.mnt_ns[1], g_init_ns };
+    long fd = tawc_memfd_create("tawcroot-mntns", (flags & O_CLOEXEC) ? 1 : 0);
+    if (fd < 0) return fd;
+    long n = tawc_write((int)fd, h, sizeof h);
+    if (n != (long)sizeof h) { tawc_close((int)fd); return n < 0 ? n : TAWC_EIO; }
+    return fd;
+}
+
+/* Android's init keeps two namespaces, before and after its modules are
+ * mounted, as peers: all but /apex and /linkerconfig propagates between
+ * them. With the modules there from the start they'd be the same, so an
+ * init that took a handle before unsharing keeps its table. It does tell
+ * the two apart by their ids, to read the modules' rc files in each, so
+ * the first has one of its own. */
+int tawcroot_mounts_init_peer(void)
+{
+    if (!session() || g_init_ns == NS_PLAIN || tawc_getpid() != tawcroot_namespace.init_pid) return 0;
+    g_init_ns = NS_DEFAULT;
+    return 1;
+}
+
+const char *tawcroot_mounts_ns_link(const char *path)
+{
+    return session() && g_init_ns == NS_BOOTSTRAP && tawc_streq(path, "/proc/self/ns/mnt") ? "mnt:[1]" : 0;
+}
+
+long tawcroot_mounts_setns(int fd)
+{
+    uint32_t h[4];
+    if (!session() || tawc_pread64(fd, h, sizeof h, 0) != (long)sizeof h || h[0] != NS_HANDLE_MAGIC ||
+        h[1] != tawcroot_namespace.mnt_ns[0] || h[2] != tawcroot_namespace.mnt_ns[1])
+        return TAWC_EPERM;   /* moving to another one is not emulated */
+    if (h[3] != NS_PLAIN) g_init_ns = h[3];
+    return 0;
+}
+
 long tawcroot_mounts_proc_open(const char *path, int flags)
 {
     if (!session() || !tawc_starts_with(path, "/proc/") || (flags & O_ACCMODE) != O_RDONLY ||
@@ -831,6 +886,7 @@ long tawcroot_mounts_proc_open(const char *path, int flags)
             for (p += 5; *p >= '0' && *p <= '9'; ++p) {}
             if (*p++ != '/') return TAWC_ENOSYS;
         }
+        if (tawc_streq(path, "/proc/self/ns/mnt")) return ns_open(flags);
         if (!tawc_streq(p, "mountinfo") && !tawc_streq(p, "mounts")) return TAWC_ENOSYS;
     }
     tawcroot_mounts_sync();
@@ -877,7 +933,8 @@ long tawcroot_mounts_magic(int fd)
         const struct entry *e = find_id(b->mount_id);
         if (!e) return 0;
         return tawc_streq(e->type, "tmpfs") ? TMPFS_MAGIC :
-            tawc_streq(e->type, "ramfs") ? RAMFS_MAGIC : 0;
+            tawc_streq(e->type, "ramfs") ? RAMFS_MAGIC :
+            tawc_streq(e->type, "bpf") ? 0xcafe4a11 : 0;
     }
     return 0;
 }

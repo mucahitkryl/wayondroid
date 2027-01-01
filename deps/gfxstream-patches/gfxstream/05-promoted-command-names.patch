@@ -1,0 +1,42 @@
+From: wayondroid
+Origin: own
+
+Look promoted commands up by their extension names too. On a Vulkan 1.1
+driver (Adreno 730 on a Galaxy S22) vkGetDeviceProcAddr returns null for
+the core names of 1.2 and later, and the decoder calls those whatever the
+guest used: Android 16's ANGLE crashed vine_kumquat in
+vkCreateRenderPass2, which the driver does have as
+vkCreateRenderPass2KHR.
+
+diff --git a/host/vulkan/cereal/common/goldfish_vk_dispatch.cpp b/host/vulkan/cereal/common/goldfish_vk_dispatch.cpp
+--- a/host/vulkan/cereal/common/goldfish_vk_dispatch.cpp
++++ b/host/vulkan/cereal/common/goldfish_vk_dispatch.cpp
+@@ -1964,7 +1964,27 @@
+ #endif
+ }
+ 
+-void init_vulkan_dispatch_from_device(VulkanDispatch* vk, VkDevice device, VulkanDispatch* out) {
++// Commands promoted to core are null on a driver older than that core version,
++// even if it has the extension they came from: fall back to its name.
++struct PromotedLookup {
++    const VulkanDispatch* driver;
++    PFN_vkVoidFunction vkGetDeviceProcAddr(VkDevice device, const char* name) const {
++        PFN_vkVoidFunction proc = driver->vkGetDeviceProcAddr(device, name);
++        const char* const suffixes[] = {"KHR", "EXT"};
++        char alias[128];
++        for (const char* suffix : suffixes) {
++            if (proc) break;
++            snprintf(alias, sizeof(alias), "%s%s", name, suffix);
++            proc = driver->vkGetDeviceProcAddr(device, alias);
++        }
++        return proc;
++    }
++};
++
++void init_vulkan_dispatch_from_device(VulkanDispatch* driver, VkDevice device,
++                                      VulkanDispatch* out) {
++    const PromotedLookup lookup{driver};
++    const PromotedLookup* vk = &lookup;
+     memset(out, 0x0, sizeof(VulkanDispatch));
+ #ifdef VK_VERSION_1_0
+     out->vkDestroyInstance =
