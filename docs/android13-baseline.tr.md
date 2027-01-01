@@ -22,7 +22,7 @@ Droidmony incelemesi `c97ff10ee431d954cc7968002802d55186cb16ea` sürümüne daya
 
 ## Derleme ve imaj kurulumu
 
-Linux x86_64 ortamında JDK 17, Android SDK Platform 37.0, NDK `28.2.13676358` ve CMake `3.22.1` kullanılır. GitHub Actions debug APK, APK SHA-256 ve birim test çıktısı üretir. Yerel Linux ortamında SDK kurulduktan sonra `./gradlew :app:assembleDebug :app:testDebugUnitTest` çalıştırılabilir. Upstream `tawcroot/build.sh` Linux NDK araç dizinini bekler. Windows için Linux CI veya Linux geliştirme ortamı kullanılabilir.
+Linux x86_64 ortamında JDK 17, Android SDK Platform 37.0, NDK `28.2.13676358` ve CMake `3.22.1` kullanılır. GitHub Actions debug APK, APK SHA-256 ve birim test çıktısı üretir. Actions APK’sı `com.hexadecinull.vineos.debug.ci` kimliğiyle yerel `com.hexadecinull.vineos.debug` sürümünün yanına kurulabilir. Yerel Linux ortamında SDK kurulduktan sonra `./gradlew :app:assembleDebug :app:testDebugUnitTest` çalıştırılabilir. Upstream `tawcroot/build.sh` Linux NDK araç dizinini bekler. Windows için Linux CI veya Linux geliştirme ortamı kullanılabilir.
 
 Android 13 eşlemesi 27 Eylül 2026 VANILLA sistemini ve 22 Ekim 2026 MAINLINE vendor imajını kullanır. Paketleyici iki arşivi resmî katalogdaki sabit SHA-256 değerlerine göre doğrular. İndirilen arşivler toplam 810.366.568 bayt. Oluşturulan `.vrom` 1.868.849.879 bayt. Telefonda `.vrom`, çıkarılan imajlar ve açılışta oluşturulan dosyalar ayrı yer kaplar. [Waydroid sistem kataloğu](https://ota.waydro.id/system/lineage/waydroid_arm64_only/VANILLA.json), [Waydroid vendor kataloğu](https://ota.waydro.id/vendor/waydroid_arm64_only/MAINLINE.json)
 
@@ -41,12 +41,12 @@ Kendi uyumlu imajınız için `rom/package_vrom.py` kullanılabilir. Yeni paketl
 2. **ROMs** bölümünden `.vrom` dosyasını seçip yeni bir örnek oluşturun. İlk denemede GPU hızlandırmayı kapalı tutun. Telefonun mevcut kilit ve güç ayarlarıyla başlayın. Bir hata oluşursa uygulamadaki tanılama çıktısını kaydedin.
 3. İlk ve sonraki açılışları ayrı zamanlayın. Uygulamada durumun `Running` olduğunu doğrulayın. Misafir **Settings → About phone** ekranında Android 13 sürümünü, ikinci bir misafir uygulamasında dokunma ve geri gezinmeyi kontrol edin. Misafirin ağ ve ses çıkışını ayrı deneyin.
 4. Misafir çalışırken gerçek ekranı kilitleyip açın. Ana sisteme dönüp misafiri tekrar açın. Misafirde bir yerel ayar değiştirin, misafiri durdurup başlatın ve ayarın korunduğunu doğrulayın.
-5. Cihaz modelini, ana Android sürümünü, APK ve ROM özetlerini, boş depolamayı ve her adımın sonucunu kaydedin. `adb shell dumpsys meminfo com.hexadecinull.vineos.debug` ana uygulama bellek ölçümüne, `adb shell dumpsys thermalservice` termal durum ölçümüne yardımcı olur. Kare hızı, CPU/GPU ve pil karşılaştırmalarında aynı iş yüküyle ayrı Perfetto ölçümleri alın.
+5. Cihaz modelini, ana Android sürümünü, APK ve ROM özetlerini, boş depolamayı ve her adımın sonucunu kaydedin. `adb shell dumpsys meminfo com.hexadecinull.vineos.debug.ci` Actions sürümünün ana uygulama bellek ölçümüne, `adb shell dumpsys thermalservice` termal durum ölçümüne yardımcı olur. Kare hızı, CPU/GPU ve pil karşılaştırmalarında aynı iş yüküyle ayrı Perfetto ölçümleri alın.
 
 | Cihaz | Ana sistem | Misafir | Durum |
 | --- | --- | --- | --- |
 | Galaxy S24, Exynos 2400 | Android 17 | Android 13 | Upstream açılış bildirimi |
-| Galaxy S22 SM-S901E, Snapdragon 8 Gen 1 | Android 16 | Android 13 | Fiziksel cihaz testi bekliyor |
+| Galaxy S22 SM-S901E, Snapdragon 8 Gen 1 | Android 16 | Android 13 | SVE düzeltmesiyle fiziksel açılış, Ayarlar ve yeniden başlatma sonrası dosya ve ayar kalıcılığı doğrulandı. Bir yeniden başlatma denemesi grafik hizmetini bekledi, normal tekrar tamamlandı. |
 | Diğer Qualcomm, MediaTek ve Exynos cihazlar | Cihaza bağlı | Android 13 | Bu fork için fiziksel cihaz testi bekliyor |
 
 Kabul için gerçek misafir ana ekranı, `sys.boot_completed`, ikinci bir misafir uygulaması, yeniden başlatma sonrası veri kalıcılığı ve ana cihazın kullanılabilirliği doğrulanmalı.

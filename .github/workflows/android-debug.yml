@@ -28,7 +28,7 @@ jobs:
       - name: Install Android SDK components
         run: bash scripts/ci/setup-android-sdk.sh
       - name: Assemble debug APK
-        run: ./gradlew --no-daemon :app:assembleDebug
+        run: ./gradlew --no-daemon -PwayondroidDebugSuffix=.debug.ci :app:assembleDebug
       - name: Verify and hash the APK
         working-directory: app/build/outputs/apk/debug
         run: |
@@ -47,7 +47,7 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
       - name: Run Android unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon -PwayondroidDebugSuffix=.debug.ci :app:testDebugUnitTest
       - uses: actions/upload-artifact@v6
         if: always()
         with:

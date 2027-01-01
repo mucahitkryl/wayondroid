@@ -333,6 +333,10 @@ static std::vector<std::string> binds(const Layout& l) {
         out.push_back("-b");
         out.push_back(b);
     }
+    if (is_regular_file(l.cpuinfo)) {
+        out.push_back("-b");
+        out.push_back(l.cpuinfo + ":/proc/cpuinfo:ro");
+    }
     return out;
 }
 

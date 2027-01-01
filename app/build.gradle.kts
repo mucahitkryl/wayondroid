@@ -71,7 +71,7 @@ android {
             }
         }
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = providers.gradleProperty("wayondroidDebugSuffix").orElse(".debug").get()
             versionNameSuffix = "-debug"
             isDebuggable = true
         }

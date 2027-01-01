@@ -17,6 +17,7 @@ struct Layout {
     std::string binderfs;   // binderd's directory, /dev/binderfs in the guest
     std::string data;       // the guest's /data
     std::string run;        // /run/user/1000: wayland-0, pulse/native, boot_completed
+    std::string cpuinfo;    // optional private /proc/cpuinfo for the software renderer
     std::string input;      // vine_wl's input socket
     std::string logs;       // one log per process
     std::string vinefb;     // <instance>/shared/vinefb, what the app displays
