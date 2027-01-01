@@ -227,6 +227,14 @@ public:
 
     // The mapped toplevel's surface id, 0 if none
     uint32_t toplevel_surface() const;
+    // Two pings after a sync's done event, the second once the first is
+    // answered. The hwcomposer dispatches the default queue on a thread of
+    // its own, and that thread may take the done event a wl_display_roundtrip
+    // on another thread waits for: that one then polls for an event that
+    // never comes, and the guest never gets a composer. The second ping can
+    // only be read after done was dispatched, so it ends such a wait.
+    void ping_after_sync();
+    void pong(uint32_t serial);
     // Seat events for this client's touch and keyboard objects
     void deliver(const InputEvent& e);
 
@@ -254,6 +262,7 @@ private:
     std::unordered_map<uint32_t, std::unique_ptr<Object>> objects_;
     std::vector<uint32_t> dead_;
     bool broken_ = false;
+    uint32_t ping_serial_ = 0; // the first ping after a sync, 0 once answered
 };
 
 void Client::hold(uint32_t surface, uint32_t buffer, uint32_t seq) {
@@ -630,10 +639,29 @@ struct WmBase : Object {
             }
             break;
         }
-        default: break; // pong
+        case 3: client->pong(m.u32()); break;
         }
     }
 };
+
+void Client::ping_after_sync() {
+    for (const auto& [oid, obj] : objects_) {
+        if (!dynamic_cast<WmBase*>(obj.get())) continue;
+        ping_serial_ = next_serial();
+        event(oid, 0).u32(ping_serial_);
+        return;
+    }
+}
+
+void Client::pong(uint32_t serial) {
+    if (!ping_serial_ || serial != ping_serial_) return;
+    ping_serial_ = 0;
+    for (const auto& [oid, obj] : objects_) {
+        if (!dynamic_cast<WmBase*>(obj.get())) continue;
+        event(oid, 0).u32(next_serial());
+        return;
+    }
+}
 
 struct Compositor : Object {
     void request(Msg& m) override {
@@ -733,7 +761,10 @@ struct DisplayObj : Object {
         const uint32_t nid = m.u32();
         if (!m.ok) return;
         if (m.opcode == 0) { // sync
-            if (Callback* c = client->add<Callback>(nid, 1)) c->done(client->next_serial());
+            if (Callback* c = client->add<Callback>(nid, 1)) {
+                c->done(client->next_serial());
+                client->ping_after_sync();
+            }
         } else if (m.opcode == 1) { // get_registry
             if (Registry* r = client->add<Registry>(nid, 1)) r->announce();
         }

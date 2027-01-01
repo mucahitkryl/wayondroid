@@ -16,4 +16,7 @@ gcc -c "$out/android-wlegl-protocol.c" -o "$out/android-wlegl-protocol.o"
 g++ -std=c++17 -O1 -g -Wall -Wextra -Wshadow -fsanitize=address,undefined -I"$out" -I"$cpp/../../../../rom/hwc" \
     "$here/test_wayland.cpp" "$cpp/display/wayland/wl_server.cpp" "$cpp/display/wayland/vinefb_sink.cpp" "$cpp/display/wayland/input_lines.cpp" \
     "$out/xdg-shell-protocol.o" "$out/android-wlegl-protocol.o" -lwayland-client -lpthread -o "$out/test_wayland"
+g++ -std=c++17 -O1 -g -Wall -Wextra -Wshadow -fsanitize=address,undefined \
+    "$here/test_wl_sync.cpp" "$cpp/display/wayland/wl_server.cpp" "$cpp/display/wayland/input_lines.cpp" -lpthread -o "$out/test_wl_sync"
+"$out/test_wl_sync"
 "$out/test_wayland"
