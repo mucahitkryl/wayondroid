@@ -170,6 +170,12 @@ def build_images(top, inst, audio_hal_class=1):
         "service zygote /system/bin/app_process64\n    class main\n\nservice zygote_secondary /system/bin/app_process32\n    class main\n")
     open(os.path.join(sysd, "init.environ.rc"), "w").write(
         "on early-init\n    export ANDROID_ROOT /system\n    export BOOTCLASSPATH /apex/a.jar:/apex/b.jar\n")
+    os.makedirs(os.path.join(sysd, "system/product/media"))
+    with zipfile.ZipFile(os.path.join(sysd, "system/product/media/bootanimation.zip"), "w") as z:
+        z.writestr("desc.txt", "1080 360 60\nc 1 0 part0\nc 0 0 part1\n")
+        for n in range(9):
+            z.writestr(f"part0/{n:03}.png", f"frame {n}")
+        z.writestr("part1/000.png", "still")
     os.makedirs(os.path.join(sysd, "system/system_ext/apex"))
     build_apex(top, os.path.join(sysd, "system/apex/com.android.runtime.apex"), "com.android.runtime")
     build_apex(top, os.path.join(sysd, "system/apex/com.vendorname.wifi.capex"), "com.android.wifi", compressed=True)
@@ -394,6 +400,10 @@ def main():
     check(read(os.path.join(R, "vendor/lib64/hw/gralloc.default.so")) == "gralloc\n" and
           read(os.path.join(R, "vendor/lib64/hw/gralloc.default_real.so")) == "default gralloc\n", "gralloc shim installed")
     check("ro.sf.lcd_density=240" in read(os.path.join(R, "vendor/waydroid.prop")), "waydroid.prop density")
+    with zipfile.ZipFile(os.path.join(R, "system/product/media/bootanimation.zip")) as z:
+        check(z.testzip() is None and z.read("desc.txt") == b"1080 360 15\nc 1 0 part0\nc 0 0 part1\n" and
+              z.namelist() == ["desc.txt", "part0/000.png", "part0/004.png", "part0/008.png", "part1/000.png"],
+              "boot animation at the speed software graphics reach: " + repr(z.namelist()))
     check("ro.config.low_ram=false\n" not in read(os.path.join(R, "vendor/waydroid.prop")), "1536 MB: the image decides about low_ram")
     check("<op n=\"24\"" in read(os.path.join(W, "data/system/appops.xml")), "appops seeded")
     for d in ("data/misc/ethernet", "data/misc/apexdata/com.android.tethering/misc/ethernet"):

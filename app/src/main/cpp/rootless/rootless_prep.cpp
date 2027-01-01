@@ -1,4 +1,5 @@
 #include "rootless_prep.h"
+#include "boot_animation.h"
 #include "rootless_apex.h"
 #include "erofs_extract.h"
 #include "../utils/vine_utils.h"
@@ -623,6 +624,15 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
     if (!remove_if_exists(R + "/vendor/etc/init/android.hardware.graphics.allocator-service.minigbm_gbm_mesa.rc", error)) return false;
     for (const char* part : {"/system", "/system/system_ext", "/system/product", "/vendor"})
         if (!drop_keycodes(R + part + "/etc/init", error)) return false;
+    // The frame rates bootanimation reaches here; the image's own is kept
+    // for when graphics change
+    const std::string anim = R + "/system/product/media/bootanimation.zip", full = anim + ".full";
+    if (is_regular_file(anim)) {
+        if (!is_regular_file(full) && !copy_mode(anim, full, 0644, error)) return false;
+        const std::string all = read_file(full).value_or("");
+        const std::string thin = thin_boot_animation(all, o.gpu ? 30 : 15);
+        if (!all.empty() && !write_mode(anim, thin.empty() ? all : thin, 0644, error)) return false;
+    }
     // $R/product is an absolute symlink, its files are in system/product
     const std::string product_init = R + "/system/product/etc/init";
     if (!mkdirs_or_fail(product_init, error) || !write_mode(product_init + "/vine-rootless.rc", rootless_rc(own_audio_hal, o.gpu, o.ram_mb, own_apexd), 0644, error)) return false;

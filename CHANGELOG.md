@@ -5,6 +5,7 @@
 - Android 17 hazırlığı: kurulum, EROFS sistem imajlarını ve `.apex` modüllerini root olmadan açabiliyor. Android 17 misafiri henüz açılmıyor ([durum](docs/android17-port.tr.md)).
 - Android 16 misafiri (LineageOS 23.2, deneysel) Galaxy S22'de GPU açıkken ana ekrana kadar açılıyor.
 - Misafirin `/system` ve `/vendor` bölümleri artık salt okunur.
+- Açılış animasyonu ağır çekimde oynamıyor: kareler, grafiğin yetişebildiği hıza seyreltiliyor.
 - Misafirin sesi kısa bir gecikmede artık yaklaşık 0,3 saniye kesilmiyor: ses sunucusu akışı yeniden açtırmıyor.
 - Debug APK, GPU hızlandırma kütüphanelerini (`libvine_kumquat`, `libgfxstream_backend`, `libvine_vk_gfxstream`) içeriyor. Kütüphaneler GitHub Actions'ta derleniyor.
 - GPU hızlandırma, Vulkan 1.1 sürücülü Adreno telefonlarda (Galaxy S22) GPU sunucusunu çökertmiyor.
