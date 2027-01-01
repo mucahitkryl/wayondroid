@@ -24,7 +24,7 @@ Droidmony incelemesi `c97ff10ee431d954cc7968002802d55186cb16ea` sürümüne daya
 
 Linux x86_64 ortamında JDK 17, Android SDK Platform 37.0, NDK `28.2.13676358` ve CMake `3.22.1` kullanılır. GitHub Actions debug APK, APK SHA-256 ve birim test çıktısı üretir. Yerel Linux ortamında SDK kurulduktan sonra `./gradlew :app:assembleDebug :app:testDebugUnitTest` çalıştırılabilir. Upstream `tawcroot/build.sh` Linux NDK araç dizinini bekler. Windows için Linux CI veya Linux geliştirme ortamı kullanılabilir.
 
-Android 13 eşlemesi [Waydroid sistem kataloğundaki](https://ota.waydro.id/system/lineage/waydroid_arm64_only/VANILLA.json) 27 Eylül 2026 VANILLA sistemini ve [vendor kataloğundaki](https://ota.waydro.id/vendor/waydroid_arm64_only/MAINLINE.json) 22 Ekim 2026 MAINLINE vendor imajını kullanır. Paketleyici iki arşivi resmî katalogdaki sabit SHA-256 değerlerine göre doğrular. İndirilen iki arşiv toplam 806.366.568 bayt. Telefonda `.vrom`, çıkarılan imajlar ve açılışta oluşturulan dosyalar ayrı yer kaplar.
+Android 13 eşlemesi 27 Eylül 2026 VANILLA sistemini ve 22 Ekim 2026 MAINLINE vendor imajını kullanır. Paketleyici iki arşivi resmî katalogdaki sabit SHA-256 değerlerine göre doğrular. İndirilen arşivler toplam 810.366.568 bayt. Oluşturulan `.vrom` 1.868.849.879 bayt. Telefonda `.vrom`, çıkarılan imajlar ve açılışta oluşturulan dosyalar ayrı yer kaplar. [Waydroid sistem kataloğu](https://ota.waydro.id/system/lineage/waydroid_arm64_only/VANILLA.json), [Waydroid vendor kataloğu](https://ota.waydro.id/vendor/waydroid_arm64_only/MAINLINE.json)
 
 ```sh
 python3 rom/prepare_waydroid13.py \
