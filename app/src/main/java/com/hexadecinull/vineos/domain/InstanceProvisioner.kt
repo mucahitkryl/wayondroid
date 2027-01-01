@@ -26,13 +26,13 @@ data class VromManifest(val supportedAbis: List<String>, val sha256: Map<String,
         supportedAbis.any { it.startsWith("armeabi") }
 
     companion object {
-        fun parse(text: String): VromManifest = runCatching {
+        fun parse(text: String): VromManifest {
             val root = Json.parseToJsonElement(text).jsonObject
-            VromManifest(
+            return VromManifest(
                 supportedAbis = root["supportedAbis"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
                 sha256 = root["sha256"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
             )
-        }.getOrDefault(VromManifest(emptyList(), emptyMap()))
+        }
     }
 }
 
@@ -48,70 +48,65 @@ class InstanceProvisioner @Inject constructor(@ApplicationContext private val co
     suspend fun create(vrom: File, instanceId: String, onProgress: (ProvisionProgress) -> Unit): Result<File> =
         withContext(Dispatchers.IO) {
             val dir = instanceDir(instanceId)
+            var created = false
             try {
                 ZipFile(vrom).use { zip ->
-                    val manifestEntry = zip.getEntry(MANIFEST) ?: throw IOException("This ROM file has no manifest.json")
-                    val manifestText = zip.getInputStream(manifestEntry).bufferedReader().use { it.readText() }
-                    val manifest = VromManifest.parse(manifestText)
-
-                    val wanted = PAYLOAD.mapNotNull { name -> zip.getEntry(name)?.let { name to it } }
-                    if (wanted.none { it.first == "system.img" }) throw IOException("This ROM file has no system.img")
-                    val total = wanted.sumOf { it.second.size.coerceAtLeast(0L) }
+                    val archive = VromArchive.read(zip)
+                    val total = archive.payloadBytes
                     val free = StatFs(instancesDir.path).availableBytes
-                    if (free < total + SAFETY_BYTES) {
+                    if (total > free - SAFETY_BYTES) {
                         throw IOException("Not enough free storage. The ROM needs ${total / MB} MB and only ${free / MB} MB are free.")
                     }
                     if (dir.exists()) throw IOException("The instance folder already exists")
-                    if (!dir.mkdirs()) throw IOException("Could not create the instance folder")
+                    if (!dir.mkdir()) throw IOException("Could not create the instance folder")
+                    created = true
 
-                    File(dir, MANIFEST).writeText(manifestText)
+                    File(dir, VromArchive.MANIFEST).writeText(archive.manifestText)
                     var done = 0L
                     var lastReport = 0L
-                    for ((name, entry) in wanted) {
+                    for ((name, entry) in archive.payload) {
                         val target = File(dir, name)
                         val tmp = File(dir, "$name.part")
                         val digest = MessageDigest.getInstance("SHA-256")
+                        var remaining = entry.size
                         zip.getInputStream(entry).use { input ->
                             tmp.outputStream().buffered(BUFFER).use { out ->
                                 val buf = ByteArray(BUFFER)
                                 while (true) {
                                     val n = input.read(buf)
                                     if (n < 0) break
+                                    ensureActive()
+                                    if (n > remaining) throw IOException("$name exceeds its declared size")
                                     digest.update(buf, 0, n)
                                     out.write(buf, 0, n)
+                                    remaining -= n
                                     done += n
                                     if (done - lastReport >= REPORT_STEP || done == total) {
                                         lastReport = done
-                                        onProgress(ProvisionProgress(if (total > 0) done.toFloat() / total else 1f, "Unpacking $name"))
-                                        ensureActive()
+                                        onProgress(ProvisionProgress(done.toFloat() / total, "Unpacking $name"))
                                     }
                                 }
                             }
                         }
-                        val expected = manifest.sha256[name]
-                        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                        if (expected != null && !actual.equals(expected, ignoreCase = true)) {
-                            throw IOException("$name is damaged (checksum mismatch). Download the ROM again.")
-                        }
+                        if (remaining != 0L) throw IOException("$name is shorter than its declared size")
+                        archive.verifyChecksum(name, digest.digest())
                         if (!tmp.renameTo(target)) throw IOException("Could not finish writing $name")
                     }
                 }
                 Result.success(dir)
             } catch (e: Exception) {
-                dir.deleteRecursively()
+                if (created) dir.deleteRecursively()
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Result.failure(e)
             }
         }
 
     fun readManifest(instanceDir: File): VromManifest {
-        val f = File(instanceDir, MANIFEST)
-        return if (f.isFile) VromManifest.parse(f.readText()) else VromManifest(emptyList(), emptyMap())
+        val f = File(instanceDir, VromArchive.MANIFEST)
+        return runCatching { VromManifest.parse(f.readText()) }.getOrDefault(VromManifest(emptyList(), emptyMap()))
     }
 
     companion object {
-        const val MANIFEST = "manifest.json"
-        private val PAYLOAD = listOf("ramdisk.img", "vendor.img", "system.img")
         private const val BUFFER = 256 * 1024
         private const val REPORT_STEP = 4L * 1024 * 1024
         private const val MB = 1024L * 1024L

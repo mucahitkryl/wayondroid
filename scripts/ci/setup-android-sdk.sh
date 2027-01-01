@@ -32,6 +32,10 @@ fi
 
 sdkmanager --install "platform-tools" >/dev/null
 
+if [ -n "${ANDROID_SDK_PLATFORM:-}" ]; then
+  sdkmanager --install "platforms;${ANDROID_SDK_PLATFORM}" >/dev/null
+fi
+
 if [ "${ANDROID_SDK_NATIVE:-false}" = "true" ]; then
   sdkmanager --install "cmake;${CMAKE_VERSION}" >/dev/null
   if [ -n "${ANDROID_NDK_VERSION:-}" ]; then

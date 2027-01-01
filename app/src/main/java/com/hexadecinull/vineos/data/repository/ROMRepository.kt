@@ -6,6 +6,7 @@ import android.os.StatFs
 import com.hexadecinull.vineos.data.models.DownloadProgress
 import com.hexadecinull.vineos.data.models.ROMDownloadState
 import com.hexadecinull.vineos.data.models.ROMImage
+import com.hexadecinull.vineos.domain.VromArchive
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.MessageDigest
@@ -15,6 +16,7 @@ import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -138,28 +140,25 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
 
     // Copies a picked .vrom into app storage, reads its embedded manifest.json for metadata, and registers it alongside the manifest-fetched ROMs
     suspend fun importLocalRom(sourceUri: Uri): Result<ROMImage> = withContext(Dispatchers.IO) {
-        runCatching {
-            val id = "local-${UUID.randomUUID()}"
-            val dest = File(romsDir, "$id.vrom")
-
+        val id = "local-${UUID.randomUUID()}"
+        val dest = File(romsDir, "$id.vrom")
+        val part = File(romsDir, "$id.vrom.part")
+        try {
             val digest = MessageDigest.getInstance("SHA-256")
             context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                dest.outputStream().buffered(BUFFER_SIZE).use { output ->
+                part.outputStream().buffered(BUFFER_SIZE).use { output ->
                     val buf = ByteArray(BUFFER_SIZE)
                     var read: Int
                     while (input.read(buf).also { read = it } != -1) {
+                        ensureActive()
                         output.write(buf, 0, read)
                         digest.update(buf, 0, read)
                     }
                 }
             } ?: error("Could not open the selected file")
 
-            val entry = runCatching { readVromManifest(dest) }.getOrNull()
-                ?: run {
-                    dest.delete()
-                    error("Not a valid .vrom file (missing or unreadable manifest.json)")
-                }
-
+            val entry = ZipFile(part).use { zip -> json.decodeFromString<VromManifestEntry>(VromArchive.read(zip).manifestText) }
+            ensureActive()
             val rom = ROMImage(
                 id = id,
                 displayName = entry.displayName,
@@ -168,7 +167,7 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
                 description = "Imported from device storage",
                 downloadUrl = "",
                 sha256 = digest.digest().joinToString("") { "%02x".format(it) },
-                sizeBytes = dest.length(),
+                sizeBytes = part.length(),
                 supportedAbis = entry.supportedAbis,
                 has32BitSupport = entry.has32BitSupport,
                 releaseDate = entry.releaseDate,
@@ -178,17 +177,15 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
                 downloadState = ROMDownloadState.READY,
             )
 
+            if (!part.renameTo(dest)) error("Could not save the imported ROM")
             _localRoms.value = _localRoms.value + rom
             saveLocalRoms()
-            rom
-        }
-    }
-
-    private fun readVromManifest(vromFile: File): VromManifestEntry {
-        ZipFile(vromFile).use { zip ->
-            val entry = zip.getEntry("manifest.json") ?: error("manifest.json not found in archive")
-            val text = zip.getInputStream(entry).bufferedReader().use { it.readText() }
-            return json.decodeFromString(text)
+            Result.success(rom)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Result.failure(e)
+        } finally {
+            part.delete()
         }
     }
 
