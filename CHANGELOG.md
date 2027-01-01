@@ -11,6 +11,7 @@
 - Misafirin durum çubuğu, telefonun yuvarlak köşelerinin altında kalmıyor; saat ve pil kamera deliğinin ortasıyla aynı hizada.
 - Misafir, telefon ekranının hâlâ okuduğu tampona çizemiyor: ekrana GPU'da alınan kendi kopyamız veriliyor.
 - Misafirin ekran birleştiricisi, uygulamalara tamponların ne zaman boşaldığını doğru bildiriyor. Bu bilgi kayboluyordu ve uygulamalar, ekranın hâlâ okuduğu görüntünün üzerine çizebiliyordu.
+- GPU köprüsü, onu bekleyen çizim iş parçacıklarından düşük öncelikte çalışmıyor: Galaxy S22'de Ayarlar'da kaydırma yaklaşık %6 daha akıcı (120 Hz).
 - Açılış animasyonu ağır çekimde oynamıyor: kareler, grafiğin yetişebildiği hıza seyreltiliyor.
 - Misafirin sesi kısa bir gecikmede artık yaklaşık 0,3 saniye kesilmiyor: ses sunucusu akışı yeniden açtırmıyor.
 - Debug APK, GPU hızlandırma kütüphanelerini (`libvine_kumquat`, `libgfxstream_backend`, `libvine_vk_gfxstream`) içeriyor. Kütüphaneler GitHub Actions'ta derleniyor.

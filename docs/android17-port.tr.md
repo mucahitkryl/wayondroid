@@ -47,7 +47,7 @@ Bilinen eksikler: `wpa_supplicant` ve `mdnsd`, 1024'ün üzerindeki dosya numara
 
 Galaxy S22'de Android 16 imajı (LineageOS 23.2), GPU açık: `boot_completed=1`, kurulum ekranı, ana ekran, Ayarlar, DNS ve HTTPS. Dokunma, ses çıkışı (440 Hz, kesintisiz) ve yeniden başlatma sonrası veri kalıcılığı da doğrulandı. Uzun süreli kullanım henüz denenmedi. Aynı sürümle Android 13 hem GPU hem yazılımsal grafikle açıldı.
 
-Ayarlar'da kaydırma, telefon soğukken: 60 Hz'te 50,5 FPS, 120 Hz'te 82 FPS. GPU bir kareyi ortancada 3 ms'de çiziyor; düşüş, ara sıra gelen 40–60 ms'lik duraklamalardan. Nedenleri henüz incelenmedi.
+Ayarlar'da kaydırma, 120 Hz, telefon "orta" ısı durumunda: GPU köprüsünün önceliği (nice) 0 iken 91–95 FPS, -10 iken 97–100 FPS (açılışın hemen ardındaki tur dışında, ayar başına en az üç tur). Köprü varsayılan öncelikteydi; onu `sched_yield()` ile dönerek bekleyen çizim iş parçacıkları ise -4 ve daha yüksekte. Binder ve ekran süreçlerini de yükseltmek oynaklığın üzerinde bir kazanç göstermedi. Daha önce burada duraklama diye yazılan 40–60 ms'lik boşluklar kaydırma hareketlerinin arasındaki durma anlarıydı: bir saniyelik kesintisiz sürüklemelerde en uzun aralık 28 ms, 40 ms'yi aşan yok. 120 FPS'e ulaşılamıyor; çizim iş parçacığı süresinin büyük bölümünü GPU köprüsünü bekleyerek geçiriyor.
 
 Misafirin GPU sürücüsü "çizim bitti" işaretlerini eventfd olarak veriyor. Çekirdek bunları birleştiremediği için (`SYNC_IOC_MERGE`) SurfaceFlinger'ın tampon bırakma işaretleri kayboluyordu; motor artık birleştirmeyi kendisi yapıyor (`tawcroot/src/syscalls_fd.c`). Bu, kaydırırken görülen kararmayı tek başına gidermedi. Telefon tarafında da tamponlar ekran bırakmadan geri veriliyordu (bir ölçümde 1100 karenin 262'sinde, ortalama 3,1 ms, en çok 11,6 ms erken); artık bırakma işareti bekleniyor. Bu da yetmedi: misafirin ekran sürücüsü (Waydroid hwcomposer) bırakma işaretini hiç dinlemiyor ve tamponu iki kare sonra yeniden kullanıyor. Yaklaşık 1200 karenin 12'sinde telefon ekranı bırakmadan üzerine yazıldığı ölçüldü. Artık ekrana GPU'da alınan kendi kopyamız veriliyor (`display/frame_copier.cpp`); aynı ölçümde üzerine yazılan kare 0, kopya ortalama 0,7 ms. Ekran kaydı kararmayı göstermediği için sonuç ancak gözle doğrulanabilir.
 
@@ -61,6 +61,6 @@ Android 17 için bunlar yalnızca imajın doğru açıldığını gösterir. x86
 
 ## Sıradaki adımlar
 
-1. Android 16'da kare duraklamaları ve uzun süreli kullanım.
+1. Android 16'da uzun süreli kullanım; GPU köprüsünde beklemenin kısaltılması.
 2. Binder dondurma komutları ve bilinen eksikler.
 3. Android 17 ARM64 derlemesi ve aynı testler; Android 13 açılışının bozulmadığının kontrolü.

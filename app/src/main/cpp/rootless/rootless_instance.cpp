@@ -12,6 +12,7 @@
 #include <map>
 #include <poll.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -68,8 +69,12 @@ int open_log(const std::string& path, bool truncate) {
     return open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | (truncate ? O_TRUNC : 0), 0644);
 }
 
+// The guest's render threads (nice -4 to -8) wait for the GPU server by
+// spinning on sched_yield(), so at the default priority they hold it back.
+constexpr int kGpuServerNice = -10;
+
 // A host process of the instance: dies with the helper
-pid_t spawn(const std::vector<std::string>& argv, const std::string& cwd, const std::string& log_path) {
+pid_t spawn(const std::vector<std::string>& argv, const std::string& cwd, const std::string& log_path, int nice = 0) {
     const int log = open_log(log_path, true);
     const pid_t pid = fork();
     if (pid != 0) {
@@ -80,6 +85,9 @@ pid_t spawn(const std::vector<std::string>& argv, const std::string& cwd, const 
     redirect_stdio(log);
     close_other_fds();
     if (chdir(cwd.c_str()) != 0) _exit(126);
+    if (nice != 0 && setpriority(PRIO_PROCESS, 0, nice) != 0) {
+        fprintf(stderr, "setpriority %d: %s\n", nice, strerror(errno)); // slower, not fatal
+    }
     auto args = cstrings(argv);
     execve(args[0], args.data(), environ);
     fprintf(stderr, "exec %s: %s\n", args[0], strerror(errno));
@@ -323,7 +331,7 @@ bool Instance::launch_services(std::string* error) {
     if (cfg_.gpu) {
         kumquat_pid_ = spawn({lib + "libvine_kumquat.so", "kumquat-gpu-0", "vine-gralloc",
                               vine::display::gpu_ahb_socket(layout_.vinefb)}, layout_.run,
-                             layout_.logs + "/vine_kumquat.log");
+                             layout_.logs + "/vine_kumquat.log", kGpuServerNice);
     }
     if (binderd_pid_ < 0 || wl_pid_ < 0 || pulse_pid_ < 0 || (cfg_.gpu && kumquat_pid_ < 0)) {
         if (error) *error = std::string("fork: ") + strerror(errno);
