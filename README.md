@@ -81,7 +81,9 @@ minutes; later boots are much faster.
 Needs the Android SDK and NDK. Gradle builds tawcroot and binderd
 (`tawcroot/build.sh`) and the native code. The GPU pieces (gfxstream host
 renderer, the guest's gfxstream Vulkan driver, `vine_kumquat`) are prebuilt by
-`scripts/gpu/build-gpu.sh` into `app/src/main/jniLibs/`.
+`scripts/gpu/build-gpu.sh` into `app/src/main/jniLibs/`. It runs on Linux
+and needs Rust with the `aarch64-linux-android` target, meson 1.4+, ninja and
+bison; the `Android debug build` workflow shows the setup and caches the result.
 
 Host tests: `tawcroot/test.sh --host` for the runtime and the scripts in
 `app/src/main/cpp/tests/native/` (`run_rootless_tests.sh`,

@@ -12,7 +12,7 @@ permissions:
 jobs:
   android-debug:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 120
     env:
       ANDROID_HOME: ${{ github.workspace }}/.android-sdk
       ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
@@ -27,6 +27,34 @@ jobs:
           java-version: '17'
       - name: Install Android SDK components
         run: bash scripts/ci/setup-android-sdk.sh
+      - name: GPU library cache
+        id: gpu
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libgfxstream_backend.so
+            app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+            app/src/main/jniLibs/arm64-v8a/libvine_kumquat.so
+            app/src/main/jniLibs/arm64-v8a/libvine_vk_gfxstream.so
+          key: gpu-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('scripts/gpu/**', 'scripts/lib/deps.sh', 'deps/deps.list', 'deps/*-patches/**', 'gpu/kumquat/**') }}
+      - name: Build GPU libraries
+        if: steps.gpu.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build pkg-config bison flex >/dev/null
+          pip install --user --break-system-packages -q "meson>=1.4" mako pyyaml packaging
+          export PATH="$HOME/.local/bin:$PATH"
+          rustup target add aarch64-linux-android
+          bash scripts/gpu/build-gpu.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gpu-libs-arm64-v8a
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libgfxstream_backend.so
+            app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+            app/src/main/jniLibs/arm64-v8a/libvine_kumquat.so
+            app/src/main/jniLibs/arm64-v8a/libvine_vk_gfxstream.so
+          if-no-files-found: error
       - name: Assemble debug APK
         run: ./gradlew --no-daemon -PwayondroidDebugSuffix=.debug.ci :app:assembleDebug
       - name: Verify and hash the APK
@@ -35,7 +63,7 @@ jobs:
           apksigner_path=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
           test -n "$apksigner_path"
           "$apksigner_path" verify app-debug.apk
-          for lib in vine_helper tawcroot binderd vine_wl; do
+          for lib in vine_helper tawcroot binderd vine_wl vine_kumquat gfxstream_backend vine_vk_gfxstream c++_shared; do
             unzip -Z1 app-debug.apk | grep -Fx "lib/arm64-v8a/lib${lib}.so"
           done
           sha256sum app-debug.apk > app-debug.apk.sha256
