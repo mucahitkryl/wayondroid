@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import zipfile
 import threading
 import time
 
@@ -133,6 +134,27 @@ def make_image(src, img, size_mb):
                    stdout=subprocess.DEVNULL)
 
 
+def build_apex(top, path, module, compressed=False):
+    """An .apex as Android 14+ ships them: a zip with its manifest and an ext4 image"""
+    src = os.path.join(top, "apexsrc")
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(os.path.join(src, "lib64"))
+    write_exec(os.path.join(src, "lib64/lib.so"), module + "\n" * 5000)
+    img = os.path.join(top, "apex_payload.img")
+    if os.path.exists(img):
+        os.unlink(img)
+    make_image(src, img, 4)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("apex_manifest.pb", b"\x0a" + bytes([len(module)]) + module.encode() + b"\x10\x01", zipfile.ZIP_DEFLATED)
+        z.write(img, "apex_payload.img", zipfile.ZIP_STORED)
+    if compressed:
+        inner = path + ".inner"
+        os.rename(path, inner)
+        with zipfile.ZipFile(path, "w") as z:
+            z.write(inner, "original_apex", zipfile.ZIP_DEFLATED)
+        os.unlink(inner)
+
+
 def build_images(top, inst, audio_hal_class=1):
     sysd = os.path.join(top, "sys")
     shutil.rmtree(sysd, ignore_errors=True)
@@ -148,6 +170,14 @@ def build_images(top, inst, audio_hal_class=1):
         "service zygote /system/bin/app_process64\n    class main\n\nservice zygote_secondary /system/bin/app_process32\n    class main\n")
     open(os.path.join(sysd, "init.environ.rc"), "w").write(
         "on early-init\n    export ANDROID_ROOT /system\n    export BOOTCLASSPATH /apex/a.jar:/apex/b.jar\n")
+    os.makedirs(os.path.join(sysd, "system/system_ext/apex"))
+    build_apex(top, os.path.join(sysd, "system/apex/com.android.runtime.apex"), "com.android.runtime")
+    build_apex(top, os.path.join(sysd, "system/apex/com.vendorname.wifi.capex"), "com.android.wifi", compressed=True)
+    build_apex(top, os.path.join(sysd, "system/system_ext/apex/com.android.vndk.v34.apex"), "com.android.vndk.v34")
+    # A partition of its own: the link is absolute and leads out of the rootfs
+    os.makedirs(os.path.join(top, "host/apex"), exist_ok=True)
+    build_apex(top, os.path.join(top, "host/apex/com.android.host.apex"), "com.android.host")
+    os.symlink(os.path.join(top, "host"), os.path.join(sysd, "product"))
     vend = os.path.join(top, "vend")
     shutil.rmtree(vend, ignore_errors=True)
     os.makedirs(os.path.join(vend, "bin/hw"), exist_ok=True)
@@ -175,7 +205,7 @@ def build_images(top, inst, audio_hal_class=1):
     open(os.path.join(vend, "build.prop"), "w").write("ro.vendor.product.cpu.abilist=arm64-v8a,armeabi-v7a\nro.vendor.x=1\n")
     os.makedirs(os.path.join(vend, "lib64/hw"))
     open(os.path.join(vend, "lib64/hw/gralloc.default.so"), "w").write("default gralloc\n")
-    make_image(sysd, os.path.join(inst, "system.img"), 16)
+    make_image(sysd, os.path.join(inst, "system.img"), 48)
     make_image(vend, os.path.join(inst, "vendor.img"), 8)
 
 
@@ -313,6 +343,14 @@ def main():
     check(not ok and "already" in text, "second start refused: " + text)
 
     print("[rootfs preparation]")
+    for module in ("com.android.runtime", "com.android.wifi", "com.android.vndk.v34"):
+        so = os.path.join(R, "system/apex", module, "lib64/lib.so")
+        check(os.path.exists(so) and read(so) == module + "\n" * 5000 and os.access(so, os.X_OK), "unpacked " + module)
+        check(os.readlink(os.path.join(R, "apex", module)) == "/system/apex/" + module, "/apex/" + module)
+    check(sorted(os.listdir(os.path.join(R, "system/apex"))) ==
+          ["com.android.art", "com.android.runtime", "com.android.vndk.v34", "com.android.wifi"] and
+          not os.listdir(os.path.join(R, "system/system_ext/apex")), "no .apex or temporary file is left")
+    check(os.path.exists(os.path.join(top, "host/apex/com.android.host.apex")), "a link out of the rootfs is not followed")
     prop = read(os.path.join(R, "system/build.prop"))
     check("ro.system.product.cpu.abilist=arm64-v8a\n" in prop and "ro.system.product.cpu.abilist32=\n" in prop and
           "ro.zygote=zygote64\n" in prop and "ro.build.id=TEST" in prop, "64-bit-only system props: " + prop)

@@ -16,12 +16,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "owners_table.h"
+#include "extract_owners.h"
 
 #define INCOMPAT_FILETYPE    0x2u
 #define INCOMPAT_RECOVER     0x4u
@@ -233,72 +231,6 @@ static int to_file(struct fs *fs, uint64_t logical, uint64_t physical, uint64_t 
     return 0;
 }
 
-// ---- ownership ------------------------------------------------------------
-
-static void own(struct fs *fs, const struct stat *st, uint32_t uid, uint32_t gid)
-{
-    struct tawcroot_owners_header *h = fs->owners;
-    if (!h) return;
-    struct tawcroot_owner_slot *slots = (struct tawcroot_owner_slot *)(h + 1);
-    uint64_t dev = (uint64_t)st->st_dev, ino = (uint64_t)st->st_ino;
-    uint64_t ids = uid | (uint64_t)gid << 32;
-    uint32_t i = tawcroot_owners_hash(dev, ino);
-    struct tawcroot_owner_slot *tomb = NULL;
-    // Same publication order as tawcroot's writer (owners_table.h).
-    for (uint32_t n = 0; n < TAWCROOT_OWNERS_SLOTS; n++, i = (i + 1) & (TAWCROOT_OWNERS_SLOTS - 1)) {
-        struct tawcroot_owner_slot *s = &slots[i];
-        if (!s->ino) break;
-        if (s->dev == dev && s->ino == ino) {
-            if (ids) __atomic_store_n(&s->ids, ids, __ATOMIC_RELEASE);
-            else __atomic_store_n(&s->dev, TAWCROOT_OWNERS_TOMB, __ATOMIC_RELEASE);
-            return;
-        }
-        if (s->dev == TAWCROOT_OWNERS_TOMB && !tomb) tomb = s;
-    }
-    if (!ids) return;
-    struct tawcroot_owner_slot *s = tomb;
-    if (!s) {
-        if (h->used >= TAWCROOT_OWNERS_SLOTS / 4 * 3) return;
-        s = &slots[i];
-        __atomic_store_n(&s->dev, TAWCROOT_OWNERS_TOMB, __ATOMIC_RELAXED);
-        h->used++;
-    }
-    __atomic_store_n(&s->ino, ino, __ATOMIC_RELEASE);
-    __atomic_store_n(&s->ids, ids, __ATOMIC_RELEASE);
-    __atomic_store_n(&s->dev, dev, __ATOMIC_RELEASE);
-}
-
-static int open_owners(struct fs *fs, const char *path, int *fd_out)
-{
-    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (fd < 0) return fail(fs, "open %s: %s", path, strerror(errno));
-    struct stat st;
-    if (flock(fd, LOCK_EX) || fstat(fd, &st) ||
-        ((uint64_t)st.st_size < TAWCROOT_OWNERS_BYTES && ftruncate(fd, (off_t)TAWCROOT_OWNERS_BYTES))) {
-        close(fd);
-        return fail(fs, "prepare %s: %s", path, strerror(errno));
-    }
-    void *p = mmap(NULL, TAWCROOT_OWNERS_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (p == MAP_FAILED) {
-        close(fd);
-        return fail(fs, "map %s: %s", path, strerror(errno));
-    }
-    struct tawcroot_owners_header *h = p;
-    if (!h->magic) {
-        h->magic = TAWCROOT_OWNERS_MAGIC;
-        h->version = TAWCROOT_OWNERS_VERSION;
-        h->slots = TAWCROOT_OWNERS_SLOTS;
-    } else if (h->magic != TAWCROOT_OWNERS_MAGIC || h->version != TAWCROOT_OWNERS_VERSION ||
-               h->slots != TAWCROOT_OWNERS_SLOTS) {
-        munmap(p, TAWCROOT_OWNERS_BYTES);
-        close(fd);
-        return fail(fs, "%s is not a tawcroot ownership table", path);
-    }
-    fs->owners = h;
-    *fd_out = fd;  // closing it drops the lock
-    return 0;
-}
-
 // ---- tree -----------------------------------------------------------------
 
 static void set_times(int dirfd, const char *name, const struct inode *in)
@@ -329,7 +261,7 @@ static int extract_entry(struct fs *fs, uint32_t ino, int dirfd, const char *nam
         if (!rv) {
             fchmod(sub, in.mode & 07777);
             set_times_fd(sub, &in);
-            if (!fstat(sub, &st)) own(fs, &st, in.uid, in.gid);
+            if (!fstat(sub, &st)) own(fs->owners, &st, in.uid, in.gid);
         }
         close(sub);
         return rv;
@@ -347,7 +279,7 @@ static int extract_entry(struct fs *fs, uint32_t ino, int dirfd, const char *nam
         if (!rv) {
             fchmod(out, in.mode & 07777);
             set_times_fd(out, &in);
-            if (!fstat(out, &st)) own(fs, &st, in.uid, in.gid);
+            if (!fstat(out, &st)) own(fs->owners, &st, in.uid, in.gid);
             if (in.links > 1 && !fs->seen[ino]) fs->seen[ino] = strdup(rel);
         }
         close(out);
@@ -367,7 +299,7 @@ static int extract_entry(struct fs *fs, uint32_t ino, int dirfd, const char *nam
         free(m.data);
         if (!rv) {
             set_times(dirfd, name, &in);
-            if (!fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW)) own(fs, &st, in.uid, in.gid);
+            if (!fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW)) own(fs->owners, &st, in.uid, in.gid);
         }
         return rv;
     }
@@ -460,7 +392,7 @@ int vine_ext4_extract(const char *image, const char *dest, const char *owners_pa
         fail(&fs, "open %s: %s", dest, strerror(errno));
         goto out;
     }
-    if (owners_path && open_owners(&fs, owners_path, &owners_fd)) goto out;
+    if (owners_path && !(fs.owners = open_owners(owners_path, &owners_fd, err, err_len))) goto out;
     rv = extract_dir(&fs, ROOT_INO, fs.root_fd, "", 0);
     if (!rv) {
         struct inode root;
@@ -468,7 +400,7 @@ int vine_ext4_extract(const char *image, const char *dest, const char *owners_pa
         if (!read_inode(&fs, ROOT_INO, &root)) {
             fchmod(fs.root_fd, root.mode & 07777);
             set_times_fd(fs.root_fd, &root);
-            if (!fstat(fs.root_fd, &st)) own(&fs, &st, root.uid, root.gid);
+            if (!fstat(fs.root_fd, &st)) own(fs.owners, &st, root.uid, root.gid);
         }
     }
 out:

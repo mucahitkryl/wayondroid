@@ -213,8 +213,9 @@ rootfs directory, with a per-instance writable `data` dir.
 - `ROMImage` gains a `kind` (`vine`, `waydroid`).
 - The root engine needs system-as-root support (it currently requires
   `ramdisk.img`, `container/namespace_manager.cpp:593`).
-- The extractor is read-only ext4 (extents, linear and htree directories,
-  fast/slow symlinks, mode/uid/gid). Non-root owners go straight into the
+- The extractors read ext4 (extents, linear and htree directories,
+  fast/slow symlinks, mode/uid/gid) and EROFS (LZ4). `.apex` modules are
+  unpacked into the flattened layout. Non-root owners go straight into the
   ownership table (`tawcroot/include/owners_table.h`).
 
 ## ROM builds

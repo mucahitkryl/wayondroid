@@ -8,6 +8,8 @@ Root, bootloader kilidi açma veya sistem bölümü değişikliği olmadan, tele
 
 İlk optimizasyon cihazı Galaxy S22 (SM-S901E, Snapdragon 8 Gen 1, Adreno 730, 8 GB RAM, Android 16). Mimari bu modele bağımlı olmamalı.
 
+Wayondroid başlangıç noktasıdır, sınır değil. İmaj biçimleri, köprüler veya arayüz için daha iyi bir çözüm varsa kendi çözümümüz yazılır. Öncelik S22'de iyi çalışmaktır; sonra başka telefonlarda denenir.
+
 ## Aşamalar
 
 Durum, kaynak koda ve kayıtlı cihaz testlerine göre yazıldı. Bir aşama, kabul ölçütü gerçek cihazda doğrulanınca biter.
@@ -16,13 +18,14 @@ Durum, kaynak koda ve kayıtlı cihaz testlerine göre yazıldı. Bir aşama, ka
 |---|---|---|
 | 1. Teknik analiz ve kurulum | Tamam | Fork, CI ve [kaynak incelemesi](android13-baseline.tr.md) hazır |
 | 2. Çalışan temel sistem | Sürüyor | S22'de Android 13 tekrarlı açılışta takılmıyor; uygulama, veri kalıcılığı, ses, ağ ve ekran kilidi doğrulandı |
-| 3. Android 17 misafiri | Başlamadı | Gerçek Android 17 ana ekranı, dokunma ve bir uygulama çalışıyor ([Issue #2](https://github.com/mucahitkryl/wayondroid/issues/2)) |
+| 3. Android 17 misafiri | Sürüyor: imaj ve modül açma hazır, açılış denenmedi ([ayrıntılar](android17-port.tr.md)) | Gerçek Android 17 ana ekranı, dokunma ve bir uygulama çalışıyor ([Issue #2](https://github.com/mucahitkryl/wayondroid/issues/2)) |
 | 4. Günlük kullanım | Küçük bir kısmı var | Ana ekran rolü, otomatik başlatma, kontrol menüsü ve ekran sabitleme çalışıyor; normal ana ekrana dönüş kolay |
 | 5. Telefon ve iletişim | Başlamadı | Arama ve SMS gerçek modem üzerinden çalışıyor; misafir kapalıyken de gerçek aramalar alınıyor |
 | 6. Donanım | Yalnızca ses çıkışı var | Her köprü kullanıcı iznine bağlı ve ayrı ayrı test edilmiş |
 | 7. Veri ve güncelleme | Başlamadı | İmzalı güncelleme veriyi koruyor, başarısız olursa geri dönüyor |
 | 8. Optimizasyon ve güvenlik | GPU kısmı sürüyor | Ölçülmüş performans, pil ve ısı; misafir uygulamaları birbirinin verisine erişemiyor |
 | 9. Dağıtım | Başlamadı | İmzalı APK, uyumluluk tablosu ve sürüm notları GitHub Releases'ta |
+| 10. Root'lu cihazlar | İleride | Root'suz sürüm oturduktan sonra, root'un sağladığı ek olanaklar için ayrı ve isteğe bağlı bir yöntem |
 
 ## Aşama 2'de kalanlar
 

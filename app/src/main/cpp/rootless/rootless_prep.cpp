@@ -1,5 +1,6 @@
 #include "rootless_prep.h"
-#include "ext4_extract.h"
+#include "rootless_apex.h"
+#include "erofs_extract.h"
 #include "../utils/vine_utils.h"
 
 #include <cerrno>
@@ -431,16 +432,17 @@ bool extract_rootfs(const Layout& l, std::string* error) {
     if (!mkdirs_or_fail(l.rootfs, error) || !mkdirs_or_fail(l.store, error)) return false;
     const std::string owners = l.store + "/owners";
     char err[512];
-    if (vine_ext4_extract((l.instance + "/system.img").c_str(), l.rootfs.c_str(), owners.c_str(), err, sizeof err) != 0) {
+    if (vine_image_extract((l.instance + "/system.img").c_str(), l.rootfs.c_str(), owners.c_str(), err, sizeof err) != 0) {
         return fail(error, std::string("system.img: ") + err);
     }
     if (is_regular_file(l.instance + "/vendor.img")) {
         if (!mkdirs_or_fail(l.rootfs + "/vendor", error)) return false;
-        if (vine_ext4_extract((l.instance + "/vendor.img").c_str(), (l.rootfs + "/vendor").c_str(), owners.c_str(), err, sizeof err) != 0) {
+        if (vine_image_extract((l.instance + "/vendor.img").c_str(), (l.rootfs + "/vendor").c_str(), owners.c_str(), err, sizeof err) != 0) {
             return fail(error, std::string("vendor.img: ") + err);
         }
     }
     if (!is_regular_file(l.rootfs + "/system/bin/init")) return fail(error, "system.img is not a system-as-root image (no /system/bin/init)");
+    if (!unpack_apexes(l.rootfs, owners, error)) return false;
     return write_file_atomic(stamp_path, stamp) || fail(error, "could not write " + stamp_path);
 }
 
