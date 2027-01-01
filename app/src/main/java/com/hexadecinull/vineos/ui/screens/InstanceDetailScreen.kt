@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -106,7 +107,6 @@ fun InstanceDetailScreen(
                 }
             }
 
-            DetailRow("RAM", "${instance.ramMb} MB")
             DetailRow("Storage", StorageSizing.format(instance.storageMb))
             DetailRow("Root access", if (instance.isRooted) "Enabled" else "Disabled")
             DetailRow("Created", DateFormat.getDateTimeInstance().format(Date(instance.createdAt)))
@@ -146,6 +146,7 @@ fun InstanceDetailScreen(
                 appResolution = appResolution,
                 onRefreshHz = vm::setRefreshHz,
                 onResolution = vm::setResolution,
+                onRamMb = vm::setRamMb,
             )
 
             SnapshotsSection(
@@ -209,6 +210,7 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
+private val RAM_LIMITS = listOf(0, 1024, 2048, 3072, 4096)
 private val FRAME_RATES = listOf(30, 60, 90, 120)
 
 // The rates the phone's screen can show, plus whatever the instance already has
@@ -229,9 +231,21 @@ private fun DisplaySection(
     appResolution: GuestResolution,
     onRefreshHz: (Int) -> Unit,
     onResolution: (GuestResolution?) -> Unit,
+    onRamMb: (Int) -> Unit,
 ) {
     Column {
-        Text("Display", style = MaterialTheme.typography.titleSmall)
+        Text("Performance and display", style = MaterialTheme.typography.titleSmall)
+        ChoiceSettingsItem(
+            icon = Icons.Outlined.Memory,
+            title = "RAM limit",
+            options = (RAM_LIMITS + instance.ramMb).distinct().sorted(),
+            selected = instance.ramMb,
+            label = { if (it == 0) "No limit" else "$it MB" },
+            description = {
+                if (it == 0) "Closes background apps only when the phone runs low" else "Closes background apps over this, too"
+            },
+            onSelect = onRamMb,
+        )
         ChoiceSettingsItem(
             icon = Icons.Outlined.Speed,
             title = "Frame rate",
@@ -258,7 +272,7 @@ private fun DisplaySection(
             onSelect = onResolution,
         )
         Text(
-            "Frame rate and resolution apply the next time the instance starts.",
+            "These apply the next time the instance starts.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

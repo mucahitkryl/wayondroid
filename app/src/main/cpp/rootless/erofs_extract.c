@@ -143,8 +143,9 @@ static int read_flat(struct fs *fs, const struct inode *in, sink_fn sink, void *
     return 0;
 }
 
-// One LZ4 block that decodes to exactly out_len bytes. 0 on success.
-static int lz4_decode(const uint8_t *ip, size_t in_len, uint8_t *out, size_t out_len)
+// One LZ4 block that decodes to exactly out_len bytes, or with `more` to at
+// least that many, the rest dropped. 0 on success.
+static int lz4_decode(const uint8_t *ip, size_t in_len, uint8_t *out, size_t out_len, int more)
 {
     const uint8_t *iend = ip + in_len;
     uint8_t *op = out, *oend = out + out_len;
@@ -158,6 +159,7 @@ static int lz4_decode(const uint8_t *ip, size_t in_len, uint8_t *out, size_t out
                 len += b = *ip++;
             } while (b == 255);
         }
+        if (more && len > (size_t)(oend - op)) len = (size_t)(oend - op);
         if (len > (size_t)(iend - ip) || len > (size_t)(oend - op)) return -1;
         memcpy(op, ip, len);
         op += len;
@@ -176,6 +178,7 @@ static int lz4_decode(const uint8_t *ip, size_t in_len, uint8_t *out, size_t out
             } while (b == 255);
         }
         len += 4;
+        if (more && len > (size_t)(oend - op)) len = (size_t)(oend - op);
         if (len > (size_t)(oend - op)) return -1;
         if (dist >= len) {
             memcpy(op, op - dist, len);
@@ -183,6 +186,7 @@ static int lz4_decode(const uint8_t *ip, size_t in_len, uint8_t *out, size_t out
         } else {
             for (; len; len--, op++) *op = op[-(ptrdiff_t)dist];
         }
+        if (more && op == oend) return 0;
     }
     return -1;
 }
@@ -294,10 +298,13 @@ static int read_extent(struct fs *fs, const struct cluster *c, uint64_t len, sin
         fs->out = out;
         fs->out_cap = (size_t)len;
     }
+    // The data ends with the pcluster, zeros before it. The legacy format
+    // starts with it, and may hold more than the extent uses.
+    const int legacy = !(fs->incompat & INCOMPAT_ZERO_PADDING);
     size_t pad = 0;
-    if (fs->incompat & INCOMPAT_ZERO_PADDING)  // the data ends with the pcluster, zeros before it
+    if (!legacy)
         while (pad < in_len && !fs->in[pad]) pad++;
-    if (lz4_decode(fs->in + pad, (size_t)in_len - pad, fs->out, (size_t)len)) return fail(fs, "corrupt LZ4 data");
+    if (lz4_decode(fs->in + pad, (size_t)in_len - pad, fs->out, (size_t)len, legacy)) return fail(fs, "corrupt LZ4 data");
     return sink(fs, fs->out, (size_t)len, ctx);
 }
 

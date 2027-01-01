@@ -16,7 +16,7 @@ data class VMInstance(
     val status: VMStatus = VMStatus.STOPPED,
     val createdAt: Long = System.currentTimeMillis(),
     val lastUsedAt: Long = System.currentTimeMillis(),
-    val ramMb: Int = 1024,
+    val ramMb: Int = 0, // what its apps may use together, 0 for no limit
     val cpuCores: Int = 0,
     val storageMb: Int = 4096,
     val androidVersionDisplay: String,

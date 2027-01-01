@@ -86,11 +86,11 @@ fun SettingsScreen(
             SettingsSection(title = "VM Defaults") {
                 SliderSettingsItem(
                     icon = Icons.Outlined.Memory,
-                    title = "Default RAM",
-                    subtitle = "${settings.defaultRamMb} MB",
+                    title = "Default RAM limit",
+                    subtitle = if (settings.defaultRamMb == 0) "No limit" else "${settings.defaultRamMb} MB",
                     value = settings.defaultRamMb.toFloat(),
-                    valueRange = 512f..4096f,
-                    steps = 6,  // 512, 768, 1024, 1536, 2048, 3072, 4096
+                    valueRange = 0f..4096f,
+                    steps = 7,  // every 512 MB
                     onValueChange = { onSettingsChange(settings.copy(defaultRamMb = it.toInt())) }
                 )
                 StorageSettingsItem(

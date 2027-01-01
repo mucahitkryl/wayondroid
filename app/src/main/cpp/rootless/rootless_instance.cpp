@@ -9,6 +9,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <map>
 #include <poll.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -351,14 +352,14 @@ static std::vector<std::string> binds(const Layout& l) {
     return out;
 }
 
-std::vector<std::string> Instance::guest_env() const {
+std::vector<std::string> Instance::guest_env(bool booted) const {
+    std::map<std::string, std::string> vars{{"PATH", kGuestPath}};
+    for (const auto& [k, v] : parse_environ_rc(read_file(layout_.rootfs + "/init.environ.rc").value_or(""))) vars[k] = v;
+    // Newer images derive the class paths from their modules at boot
+    if (booted)
+        for (const auto& [k, v] : parse_environ_rc(read_file(layout_.data + "/system/environ/classpath").value_or(""))) vars[k] = v;
     std::vector<std::string> env;
-    bool has_path = false;
-    for (const auto& [k, v] : parse_environ_rc(read_file(layout_.rootfs + "/init.environ.rc").value_or(""))) {
-        env.push_back(k + "=" + v);
-        has_path = has_path || k == "PATH";
-    }
-    if (!has_path) env.push_back(std::string("PATH=") + kGuestPath);
+    for (const auto& [k, v] : vars) env.push_back(k + "=" + v);
     return env;
 }
 
@@ -366,7 +367,7 @@ bool Instance::launch_init(std::string* error) {
     std::vector<std::string> argv = {cfg_.lib_dir + "/libtawcroot.so", "-r", layout_.rootfs, "--init", "--all-caps", "--fake-net", "--cgroup", "--owners"};
     for (const auto& b : binds(layout_)) argv.push_back(b);
     for (const char* a : {"--", "/system/bin/init", "second_stage"}) argv.push_back(a);
-    const auto env = guest_env();
+    const auto env = guest_env(false);
 
     int report[2];
     if (pipe2(report, O_CLOEXEC) != 0) {
@@ -520,7 +521,7 @@ ExecResult Instance::exec(const std::vector<std::string>& argv, int timeout_ms) 
         return r;
     }
     const auto args = exec_argv(argv);
-    const auto env = guest_env();
+    const auto env = guest_env(true);
     int out[2];
     if (pipe2(out, O_CLOEXEC) != 0) {
         r.error = std::string("pipe: ") + strerror(errno);
@@ -572,7 +573,7 @@ ExecResult Instance::exec(const std::vector<std::string>& argv, int timeout_ms) 
 void Instance::exec_detached(const std::vector<std::string>& argv) {
     if (phase_ != Phase::Booting && phase_ != Phase::Up) return;
     const auto args = exec_argv(argv);
-    const auto env = guest_env();
+    const auto env = guest_env(true);
     const pid_t pid = fork();
     if (pid == 0) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);

@@ -633,6 +633,15 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
         const std::string thin = thin_boot_animation(all, o.gpu ? 30 : 15);
         if (!all.empty() && !write_mode(anim, thin.empty() ? all : thin, 0644, error)) return false;
     }
+    // The guest has no Bluetooth adapter yet, and the Bluetooth app of newer
+    // images crashes again and again without one
+    if (!mkdirs_or_fail(R + "/vendor/etc/permissions", error) ||
+        !write_mode(R + "/vendor/etc/permissions/vine_unavailable.xml",
+                    "<permissions>\n"
+                    "    <unavailable-feature name=\"android.hardware.bluetooth\" />\n"
+                    "    <unavailable-feature name=\"android.hardware.bluetooth_le\" />\n"
+                    "</permissions>\n", 0644, error))
+        return false;
     // $R/product is an absolute symlink, its files are in system/product
     const std::string product_init = R + "/system/product/etc/init";
     if (!mkdirs_or_fail(product_init, error) || !write_mode(product_init + "/vine-rootless.rc", rootless_rc(own_audio_hal, o.gpu, o.ram_mb, own_apexd), 0644, error)) return false;

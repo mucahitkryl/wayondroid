@@ -53,6 +53,8 @@ class InstanceDetailViewModel @Inject constructor(
     val appResolution: StateFlow<GuestResolution> =
         prefs.guestResolution.stateIn(viewModelScope, SharingStarted.Eagerly, GuestResolution.BALANCED)
 
+    fun setRamMb(mb: Int) = editInstance { it.copy(ramMb = mb) }
+
     fun setRefreshHz(hz: Int) = editInstance { it.copy(refreshHz = hz) }
 
     fun setResolution(resolution: GuestResolution?) = editInstance { it.copy(resolution = resolution?.name) }

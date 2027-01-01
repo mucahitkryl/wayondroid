@@ -74,7 +74,8 @@ private:
     bool launch_services(std::string* error);
     bool launch_init(std::string* error);
     std::vector<std::string> exec_argv(const std::vector<std::string>& argv) const;
-    std::vector<std::string> guest_env() const;
+    // For init, or with `booted` for a command in the running guest
+    std::vector<std::string> guest_env(bool booted) const;
 
     InstanceConfig cfg_;
     Layout layout_;

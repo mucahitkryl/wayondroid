@@ -43,7 +43,7 @@ class AppPreferences @Inject constructor(@ApplicationContext private val context
     }
 
     companion object {
-        const val DEFAULT_RAM_MB = 1024
+        const val DEFAULT_RAM_MB = 0 // no limit
         const val DEFAULT_STORAGE_MB = 4096
         const val DEFAULT_CPU_CORES = 0
     }

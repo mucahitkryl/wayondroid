@@ -385,6 +385,8 @@ def main():
           "service ueventd /system/bin/true\n" in rc, "own bpfloader, no ueventd")
     check(read(os.path.join(R, "system/etc/init/keys.rc")) ==
           "service keyed /system/bin/init\n    disabled\n\non property:keycodes=1\n    start keyed\n", "keycodes dropped")
+    check("unavailable-feature name=\"android.hardware.bluetooth\"" in read(os.path.join(R, "vendor/etc/permissions/vine_unavailable.xml")),
+          "no Bluetooth feature")
     check(not os.path.exists(os.path.join(R, "vendor/etc/init/android.hardware.graphics.allocator-service.minigbm_gbm_mesa.rc")),
           "the DRM allocator is not started")
     check("service lmkd /system/bin/vine_lmkd --budget-mb 1536\n" in rc and "vine_hal_service" in rc and
@@ -443,6 +445,10 @@ def main():
     check(ok, "agent ping: " + text)
     ok, text = h.call("exec", name, "5000", "echo", "a b", "c")
     check(ok and text == "exit=0\na b c\n", "exec: " + repr(text))
+    os.makedirs(os.path.join(W, "data/system/environ"), exist_ok=True)
+    open(os.path.join(W, "data/system/environ/classpath"), "w").write("export BOOTCLASSPATH /apex/new.jar\n")
+    ok, text = h.call("exec", name, "5000", "sh", "-c", "echo $BOOTCLASSPATH $ANDROID_ROOT")
+    check(ok and "/apex/new.jar /system" in text, "the class path the guest derived: " + text)
     ok, text = h.call("exec", name, "5000", "sh", "-c", "exit 7")
     check(ok and text.startswith("exit=7"), "exec exit code: " + repr(text))
     ok, text = h.call("exec", name, "300", "sleep", "5")

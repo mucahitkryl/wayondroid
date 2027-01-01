@@ -127,10 +127,10 @@ fun CreateInstanceScreen(
             }
 
             SliderSetting(
-                label = "RAM",
+                label = "RAM limit",
                 value = ram,
-                valueLabel = "$ram MB",
-                range = 512f..4096f,
+                valueLabel = if (ram == 0) "No limit" else "$ram MB",
+                range = 0f..4096f,
                 step = 512,
                 onChange = { vm.selectedRamMb.value = it },
             )
