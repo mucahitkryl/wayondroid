@@ -39,7 +39,7 @@ Durum, kaynak koda ve kayıtlı cihaz testlerine göre yazıldı. Bir aşama, ka
 
 **5. Telefon ve iletişim.** Önce `ACTION_DIAL`, sonra `ROLE_DIALER`, `TelecomManager`, `InCallService` ve `ROLE_SMS`. SIM ve sinyal bilgisi, arama geçmişi, çift SIM, rehber. Acil aramalar her zaman ana sistemde kalır.
 
-**6. Donanım.** Mikrofon, kamera, konum, sensörler, titreşim, pil, parlaklık, el feneri, Bluetooth, NFC, USB ve kullanıcı onaylı biyometri.
+**6. Donanım.** Mikrofon, kamera, konum, sensörler, titreşim, pil, parlaklık, el feneri, Bluetooth, NFC, USB ve kullanıcı onaylı biyometri. Misafirdeki parlaklık, el feneri ve ses seviyesi ayarları telefonun gerçek donanımını kontrol etmeli. Telefonun ses tuşları misafirin sesini zaten kontrol ediyor.
 
 **7. Veri ve güncelleme.** Yedekleme, anlık görüntü (bugün yalnızca eski root motorunda var), ortam dışa ve içe aktarma, duraklatılabilir imaj indirme. A/B benzeri imaj yuvaları, tam ve artımlı imzalı güncellemeler, kararlı, beta ve deneysel kanallar, ana sürüm geçişinde veri koruma.
 
