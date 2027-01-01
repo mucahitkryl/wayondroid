@@ -174,8 +174,8 @@ GPU. Built by `scripts/gpu/build-gpu.sh` (staged in jniLibs).
   (abstract socket `gpu_ahb_socket()`, `tawc_gfxstream_lookup_ahb`) and
   shows it on a child SurfaceControl of the view's window
   (`display/gpu_presenter.cpp`, Android 10+). vine_wl releases a buffer
-  when the next one replaces it; there is no fence between the guest's
-  next render and the host compositor, so tearing is possible.
+  once the display is done with it: the presenter waits for the previous
+  buffer's release fence before it reports the next frame as shown.
 
 - **Older drivers** (Vulkan 1.1, e.g. the Galaxy S22's Adreno 730): the host
   backend submits through `vkQueueSubmit` when there is no `vkQueueSubmit2`

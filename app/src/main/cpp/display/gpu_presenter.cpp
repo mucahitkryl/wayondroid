@@ -3,14 +3,19 @@
 #include "../utils/vine_log.h"
 
 #include <android/rect.h>
+#include <cerrno>
+#include <condition_variable>
 #include <cstddef>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <mutex>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <thread>
 #include <type_traits>
 #include <unistd.h>
 
@@ -23,6 +28,7 @@ namespace {
 
 constexpr size_t kMaxBuffers = 8;      // the guest cycles through 3 or so
 constexpr int64_t kRetryMs = 1000;     // after the GPU server would not answer
+constexpr int kReleaseWaitMs = 100;    // vine_wl gives up on us then too (kHoldMaxMs)
 constexpr int8_t kVisibilityShow = 1, kVisibilityHide = 0, kTransparencyOpaque = 2;
 
 // Android 10 (API 29) NDK, looked up at run time: minSdk is lower
@@ -38,6 +44,9 @@ struct Api {
     void (*set_transparency)(ASurfaceTransaction*, ASurfaceControl*, int8_t);
     void (*set_frame_rate)(ASurfaceTransaction*, ASurfaceControl*, float, int8_t); // API 30, may be null
     void (*set_on_complete)(ASurfaceTransaction*, void*, void (*)(void*, ASurfaceTransactionStats*));
+    void (*get_controls)(ASurfaceTransactionStats*, ASurfaceControl***, size_t*);
+    void (*release_controls)(ASurfaceControl**);
+    int (*previous_release_fence)(ASurfaceTransactionStats*, ASurfaceControl*);
     bool ok = false;
 };
 
@@ -56,7 +65,10 @@ const Api& api() {
                sym(x.set_geometry, "ASurfaceTransaction_setGeometry") &&
                sym(x.set_visibility, "ASurfaceTransaction_setVisibility") &&
                sym(x.set_transparency, "ASurfaceTransaction_setBufferTransparency") &&
-               sym(x.set_on_complete, "ASurfaceTransaction_setOnComplete");
+               sym(x.set_on_complete, "ASurfaceTransaction_setOnComplete") &&
+               sym(x.get_controls, "ASurfaceTransactionStats_getASurfaceControls") &&
+               sym(x.release_controls, "ASurfaceTransactionStats_releaseASurfaceControls") &&
+               sym(x.previous_release_fence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
         sym(x.set_frame_rate, "ASurfaceTransaction_setFrameRate");
         return x;
     }();
@@ -71,28 +83,72 @@ int64_t now_ms() {
 
 } // namespace
 
-// Writes vinefb's host_shown_seq once a frame is on screen: the guest
-// draws into an older buffer only then. Transactions finish on a binder
-// thread, maybe after the presenter is gone.
+// Writes vinefb's host_shown_seq once a frame has replaced the one before
+// it: the guest draws into an older buffer only then. That a transaction
+// completed is not enough, the display may still read the previous buffer
+// until its release fence signals; the guest's next frame then showed up as
+// dark areas over this one. Transactions finish on a binder thread, maybe
+// after the presenter is gone, and the fences are waited for on a thread of
+// our own.
 class GpuPresenter::ShownAck {
 public:
-    explicit ShownAck(const std::string& path) : fd_(open(path.c_str(), O_WRONLY | O_CLOEXEC)) {}
+    explicit ShownAck(const std::string& path)
+        : fd_(open(path.c_str(), O_WRONLY | O_CLOEXEC)), thread_([this] { loop(); }) {}
     ~ShownAck() {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            stop_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+        for (const Shown& s : queue_)
+            if (s.fence >= 0) close(s.fence);
         if (fd_ >= 0) close(fd_);
     }
-    void shown(uint32_t seq) {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (fd_ < 0 || (have_ && (int32_t)(seq - last_) <= 0)) return;
-        have_ = true;
-        last_ = seq;
-        (void)!pwrite(fd_, &seq, sizeof seq, offsetof(VineFbHeader, host_shown_seq));
+    // Takes the fence, -1 if the previous buffer is free already
+    void shown(uint32_t seq, int fence) {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            queue_.push_back({seq, fence});
+        }
+        cv_.notify_one();
     }
 
 private:
+    struct Shown {
+        uint32_t seq;
+        int fence;
+    };
+    void loop() {
+        std::unique_lock<std::mutex> lock(mu_);
+        bool have = false;
+        uint32_t last = 0;
+        for (;;) {
+            cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+            if (stop_) return;
+            const Shown s = queue_.front();
+            queue_.pop_front();
+            lock.unlock();
+            if (s.fence >= 0) {
+                pollfd p{s.fence, POLLIN, 0};
+                while (poll(&p, 1, kReleaseWaitMs) < 0 && errno == EINTR) {}
+                close(s.fence);
+            }
+            if (fd_ >= 0 && (!have || (int32_t)(s.seq - last) > 0)) {
+                have = true;
+                last = s.seq;
+                (void)!pwrite(fd_, &last, sizeof last, offsetof(VineFbHeader, host_shown_seq));
+            }
+            lock.lock();
+        }
+    }
+
     std::mutex mu_;
+    std::condition_variable cv_;
+    std::deque<Shown> queue_;
+    bool stop_ = false;
     int fd_;
-    bool have_ = false;
-    uint32_t last_ = 0;
+    std::thread thread_; // last: it uses the rest
 };
 
 namespace {
@@ -100,9 +156,16 @@ struct Pending {
     std::shared_ptr<GpuPresenter::ShownAck> ack;
     uint32_t seq;
 };
-void on_complete(void* data, ASurfaceTransactionStats*) {
+void on_complete(void* data, ASurfaceTransactionStats* stats) {
     auto* p = static_cast<Pending*>(data);
-    p->ack->shown(p->seq);
+    const Api& a = api();
+    ASurfaceControl** controls = nullptr;
+    size_t count = 0;
+    int fence = -1;
+    a.get_controls(stats, &controls, &count);
+    if (count > 0) fence = a.previous_release_fence(stats, controls[0]); // ours is the only one
+    if (controls) a.release_controls(controls);
+    p->ack->shown(p->seq, fence);
     delete p;
 }
 } // namespace
