@@ -49,6 +49,14 @@ Galaxy S22'de Android 16 imajı (LineageOS 23.2), GPU açık: `boot_completed=1`
 
 Ayarlar'da kaydırma, 120 Hz, telefon "orta" ısı durumunda: GPU köprüsünün önceliği (nice) 0 iken 91–95 FPS, -10 iken 97–100 FPS (açılışın hemen ardındaki tur dışında, ayar başına en az üç tur). Köprü varsayılan öncelikteydi; onu `sched_yield()` ile dönerek bekleyen çizim iş parçacıkları ise -4 ve daha yüksekte. Binder ve ekran süreçlerini de yükseltmek oynaklığın üzerinde bir kazanç göstermedi. Daha önce burada duraklama diye yazılan 40–60 ms'lik boşluklar kaydırma hareketlerinin arasındaki durma anlarıydı: bir saniyelik kesintisiz sürüklemelerde en uzun aralık 28 ms, 40 ms'yi aşan yok. 120 FPS'e ulaşılamıyor; çizim iş parçacığı süresinin büyük bölümünü GPU köprüsünü bekleyerek geçiriyor.
 
+Geçişler (uygulama açma ve kapama, son uygulamalar, bildirim paneli) kaydırmadan daha düzensiz. GPU bir kareyi 3–5 ms'de bitiriyor; uygulamanın çizim iş parçacığı ise kare başına yaklaşık 11–12 ms harcıyor, 120 Hz'in bütçesi 8,3 ms. Sonuç: 120 Hz'te geçiş karelerinin %32–41'i, 60 Hz'te %8–10'u bir tazelemeyi kaçırıyor. Denenip elenenler:
+
+- Köprünün uyumadan önceki 30 denemelik beklemesi: 1000'e çıkınca ana ekranda kaydırma 88'den 75 FPS'e düştü, 2'ye inince 85 oldu. Özgün değer kaldı.
+- Orta çekirdekleri hızlandırmak geçişleri düzeltmedi. Android'in performans ipucu arayüzünü (`PerformanceHintManager`) S22 desteklemiyor.
+- 90 ve 96 Hz: misafir daha düzenli çiziyor, ama S22 ekranı iki istekte de 60 Hz'te çalışıyor. 96 Hz'i `preferredDisplayModeId` ile istemek ekranı 24 Hz'te bıraktı. Bu yüzden iki seçenek de S22'de sunulmuyor.
+
+Sıradaki aday, kare başına köprüye gidip gelmeyi azaltmak.
+
 Misafirin GPU sürücüsü "çizim bitti" işaretlerini eventfd olarak veriyor. Çekirdek bunları birleştiremediği için (`SYNC_IOC_MERGE`) SurfaceFlinger'ın tampon bırakma işaretleri kayboluyordu; motor artık birleştirmeyi kendisi yapıyor (`tawcroot/src/syscalls_fd.c`). Bu, kaydırırken görülen kararmayı tek başına gidermedi. Telefon tarafında da tamponlar ekran bırakmadan geri veriliyordu (bir ölçümde 1100 karenin 262'sinde, ortalama 3,1 ms, en çok 11,6 ms erken); artık bırakma işareti bekleniyor. Bu da yetmedi: misafirin ekran sürücüsü (Waydroid hwcomposer) bırakma işaretini hiç dinlemiyor ve tamponu iki kare sonra yeniden kullanıyor. Yaklaşık 1200 karenin 12'sinde telefon ekranı bırakmadan üzerine yazıldığı ölçüldü. Artık ekrana GPU'da alınan kendi kopyamız veriliyor (`display/frame_copier.cpp`); aynı ölçümde üzerine yazılan kare 0, kopya ortalama 0,7 ms. Ekran kaydı kararmayı göstermediği için sonuç ancak gözle doğrulanabilir.
 
 

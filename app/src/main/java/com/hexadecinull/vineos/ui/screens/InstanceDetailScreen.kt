@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hexadecinull.vineos.data.models.GuestResolution
 import com.hexadecinull.vineos.data.models.VMInstance
 import com.hexadecinull.vineos.data.models.VMStatus
+import com.hexadecinull.vineos.domain.FrameRates
 import com.hexadecinull.vineos.domain.StorageSizing
 import com.hexadecinull.vineos.helper.SnapshotInfo
 import com.hexadecinull.vineos.ui.viewmodel.InstanceDetailViewModel
@@ -211,18 +212,17 @@ private fun DetailRow(label: String, value: String) {
 }
 
 private val RAM_LIMITS = listOf(0, 1024, 2048, 3072, 4096)
-private val FRAME_RATES = listOf(30, 60, 90, 120)
 
 // The rates the phone's screen can show, plus whatever the instance already has
 @Composable
 private fun frameRateOptions(current: Int): List<Int> {
     val context = LocalContext.current
-    val maxHz = remember(context) {
+    val screenRates = remember(context) {
         val display = (context.getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager)
             .getDisplay(android.view.Display.DEFAULT_DISPLAY)
-        display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 60f
+        display?.supportedModes?.map { it.refreshRate }.orEmpty()
     }
-    return (FRAME_RATES.filter { it <= maxHz + 1 } + current).distinct().sorted()
+    return FrameRates.options(screenRates, current)
 }
 
 @Composable
