@@ -12,5 +12,10 @@ g++ -std=c++17 -O2 -g -Wall -Wextra -I"$cpp/tests/stubs" -I"$cpp/utils" \
 g++ -std=c++17 -O2 -g -Wall -Wextra -I"$cpp/tests/stubs" -I"$cpp/utils" -I"$cpp/../../../../rom/hwc" \
     "$here/test_vinefb_writer.cpp" "$cpp/display/pixel_convert.cpp" "$cpp/display/vinefb_reader.cpp" -lpthread -o "$out/test_vinefb_writer"
 
+g++ -std=c++17 -O2 -g -Wall -Wextra -I"$cpp/tests/stubs" -I"$cpp/utils" \
+    "$here/test_display_bridge.cpp" "$cpp/display/display_bridge.cpp" "$cpp/display/pixel_convert.cpp" \
+    "$cpp/display/vinefb_reader.cpp" -lpthread -ldl -o "$out/test_display_bridge"
+
 "$out/test_display"
+"$out/test_display_bridge"
 "$out/test_vinefb_writer"
