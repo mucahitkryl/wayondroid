@@ -10,6 +10,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__aarch64__)
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#endif
+
 namespace vine::rootless {
 
 namespace {
@@ -65,6 +70,34 @@ bool symlink_over(const std::string& target, const std::string& path, std::strin
 
 bool mkdirs_or_fail(const std::string& path, std::string* error) {
     return mkdirs(path) || fail(error, "could not create " + path);
+}
+
+bool prepare_software_cpuinfo(const Layout& l, const PrepOptions& o, std::string* error) {
+    if (unlink(l.cpuinfo.c_str()) != 0 && errno != ENOENT) return fail_errno(error, "remove " + l.cpuinfo);
+#if defined(__aarch64__)
+    if (o.gpu || (getauxval(AT_HWCAP) & HWCAP_SVE) ||
+        !is_regular_file(l.rootfs + "/vendor/lib64/hw/vulkan.lvp.so")) return true;
+    const auto cpuinfo = read_file("/proc/cpuinfo");
+    if (!cpuinfo) return true;
+
+    // LLVM can infer SVE from the core model even when the kernel exposes no
+    // SVE support. Omit the model selector so Lavapipe uses LLVM's generic
+    // target with the actual kernel feature bits. Keep Features and auxv intact.
+    std::string generic;
+    bool removed_model = false;
+    for (const auto& line : split_lines(*cpuinfo)) {
+        const size_t separator = line.find_first_not_of(" \t", 8);
+        if (line.compare(0, 8, "CPU part") == 0 && separator != std::string::npos && line[separator] == ':') {
+            removed_model = true;
+        } else {
+            generic += line + "\n";
+        }
+    }
+    if (removed_model) return write_mode(l.cpuinfo, generic, 0444, error);
+#else
+    (void)o;
+#endif
+    return true;
 }
 
 // `rc` with `option` added to `service`'s definition (after its
@@ -340,6 +373,7 @@ Layout layout_for(const std::string& instance_path) {
     l.binderfs = l.work + "/binderfs";
     l.data = l.work + "/data";
     l.run = l.work + "/run";
+    l.cpuinfo = l.work + "/cpuinfo";
     l.input = l.work + "/input";
     l.logs = l.work + "/logs";
     l.vinefb = instance_path + "/shared/vinefb";
@@ -432,6 +466,7 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
     for (const auto& dir : {l.binderfs, l.data, l.run, l.logs, l.instance + "/shared"}) {
         if (!mkdirs_or_fail(dir, error)) return false;
     }
+    if (!prepare_software_cpuinfo(l, o, error)) return false;
 
     // The previous boot's runtime state: the guest's /dev, tawcroot's
     // per-session store files (the ownership table stays), the boot signal
