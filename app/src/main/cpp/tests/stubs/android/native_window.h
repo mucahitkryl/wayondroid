@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 
-struct ANativeWindow { int refs = 1; int width = 0; int height = 0; std::uint8_t* pixels = nullptr; int stride = 0; };
+struct ANativeWindow { int refs = 1; int width = 0; int height = 0; std::uint8_t* pixels = nullptr; int stride = 0; int posts = 0; };
 struct ARect { int32_t left, top, right, bottom; };
 struct ANativeWindow_Buffer { int32_t width, height, stride, format; void* bits; uint32_t reserved[6]; };
 
@@ -21,4 +21,4 @@ inline int32_t ANativeWindow_lock(ANativeWindow* w, ANativeWindow_Buffer* b, ARe
     b->width = w->width; b->height = w->height; b->stride = w->stride; b->format = 1; b->bits = w->pixels;
     return 0;
 }
-inline int32_t ANativeWindow_unlockAndPost(ANativeWindow*) { return 0; }
+inline int32_t ANativeWindow_unlockAndPost(ANativeWindow* w) { if (w) w->posts++; return 0; }

@@ -155,6 +155,7 @@ bool DisplayBridge::draw_if_changed() {
         return true;
     }
     gpu_.hide();
+    const bool blank = seq == 0; // nothing drawn yet, e.g. the guest just restarted
     if ((int)hdr.width != window_w_ || (int)hdr.height != window_h_) {
         if (ANativeWindow_setBuffersGeometry(window_, (int32_t)hdr.width, (int32_t)hdr.height, kWindowFormatRgba8888) != 0) {
             VINE_LOGW("display: cannot set %ux%u on the surface", hdr.width, hdr.height);
@@ -166,6 +167,16 @@ bool DisplayBridge::draw_if_changed() {
 
     ANativeWindow_Buffer buf{};
     if (ANativeWindow_lock(window_, &buf, nullptr) != 0) return false;
+    if (blank) {
+        // A locked buffer still holds some earlier frame, and has to be
+        // posted. Posting it untouched on every look showed the previous
+        // run's frames in turn, so the window goes black once instead.
+        memset(buf.bits, 0, (size_t)buf.stride * 4 * (size_t)buf.height);
+        ANativeWindow_unlockAndPost(window_);
+        last_seq_ = 0;
+        force_redraw_.store(false);
+        return false;
+    }
     FrameInfo got;
     const bool ok = reader_.copy_frame(static_cast<uint8_t*>(buf.bits), (size_t)buf.stride * 4, (uint32_t)buf.height, &got);
     ANativeWindow_unlockAndPost(window_);

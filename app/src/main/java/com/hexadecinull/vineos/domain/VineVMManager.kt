@@ -65,6 +65,7 @@ class VineVMManager @Inject constructor(
     private val errorFlows = ConcurrentHashMap<String, MutableStateFlow<String?>>()
     private val pendingLaunch = ConcurrentHashMap<String, String>()
     private val startLocks = ConcurrentHashMap<String, Mutex>()
+    private val startRequests: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val persistQueue = Channel<Pair<String, VMStatus>>(Channel.UNLIMITED)
     private val snapshotEventFlow = MutableSharedFlow<SnapshotEvent>(extraBufferCapacity = 16)
     private var idleJob: Job? = null
@@ -113,6 +114,9 @@ class VineVMManager @Inject constructor(
 
     fun isActive(instanceId: String): Boolean = flowFor(instanceId).value in ACTIVE
 
+    // False while a start is on its way to the helper, which removes the last run's frame buffer
+    fun isDisplayCurrent(instanceId: String): Boolean = instanceId !in startRequests
+
     fun vinefbPath(instance: VMInstance): String = File(instance.storagePath, "shared/vinefb").path
 
     // Tries to get root for the helper, which may show the superuser prompt. Returns the failure text or null on success.
@@ -124,15 +128,24 @@ class VineVMManager @Inject constructor(
 
     private suspend fun start(instance: VMInstance) = startLocks.getOrPut(instance.id) { Mutex() }.withLock {
         if (isActive(instance.id)) return@withLock
+        startRequests.add(instance.id)
+        try {
+            requestStart(instance)
+        } finally {
+            startRequests.remove(instance.id)
+        }
+    }
+
+    private suspend fun requestStart(instance: VMInstance) {
         errorFlows[instance.id]?.value = null
         setStatus(instance.id, VMStatus.BOOTING)
 
         if (isRootless(instance.id) && hostAbis.none { it == "arm64-v8a" || it == "x86_64" }) {
-            return@withLock fail(instance.id, "The rootless engine needs a 64-bit phone")
+            return fail(instance.id, "The rootless engine needs a 64-bit phone")
         }
         val engine = helperFor(instance.id)
         val up = engine.connect()
-        if (up is HelperState.Failed) return@withLock fail(instance.id, up.reason)
+        if (up is HelperState.Failed) return fail(instance.id, up.reason)
 
         val manifest = provisioner.readManifest(File(instance.storagePath))
         val needs32 = manifest.isArm32Only && !hostSupports32bit

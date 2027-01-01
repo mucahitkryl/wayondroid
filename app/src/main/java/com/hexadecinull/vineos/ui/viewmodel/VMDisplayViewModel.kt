@@ -89,8 +89,9 @@ class VMDisplayViewModel @Inject constructor(
     private suspend fun displayLoop(found: VMInstance) {
         while (true) {
             val handle = synchronized(lock) { displayHandle }
+            val showable = isActive && vmManager.isDisplayCurrent(found.id)
             if (handle == 0L) {
-                if (isActive && VineRuntime.isLoaded) openDisplay(found)
+                if (showable && VineRuntime.isLoaded) openDisplay(found)
             } else {
                 val info = VineRuntime.displayInfo(handle)
                 hasFrame = info.size > 4 && info[4] > 0
@@ -98,7 +99,7 @@ class VMDisplayViewModel @Inject constructor(
                     guestWidth = info[2].toInt()
                     guestHeight = info[3].toInt()
                 }
-                if (!isActive) closeDisplay()
+                if (!showable) closeDisplay()
             }
             delay(if (handle == 0L) OPEN_RETRY_MS else INFO_POLL_MS)
         }

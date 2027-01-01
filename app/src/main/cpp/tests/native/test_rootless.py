@@ -86,6 +86,7 @@ FAKE_WL = r"""#!/usr/bin/env python3
 import os, socket, sys
 a = sys.argv[1:]
 opt = {a[i]: a[i + 1] for i in range(0, len(a) - 1, 2)}
+open("wl-stale.txt", "w").write(str(os.path.exists(opt["--vinefb"])))
 open(opt["--vinefb"], "wb").write(b"\0" * 4096)
 open("wl-args.txt", "w").write(" ".join(a) + "\n")
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -409,6 +410,7 @@ def main():
     ev = h.wait_state(name, "error")
     check(ev is not None and "init exited with 3" in ev[3], "init crash reported: " + str(ev))
     check(os.path.exists(marker), "no second extraction")
+    check(read(os.path.join(W, "wl-stale.txt")) == "False", "the last run's vinefb is gone before vine_wl starts")
     check(read(os.path.join(R, "system/etc/init/vold.rc")).count("libvine_vold_shim") == 1, "vold.rc patched once")
     os.unlink(os.path.join(W, "init-crash"))
 

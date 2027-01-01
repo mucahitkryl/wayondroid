@@ -270,6 +270,11 @@ bool Instance::start(std::string* error) {
         if (error) *error = "could not create " + layout_.logs;
         return false;
     }
+    // The last run's final frame, until vine_wl makes a new file
+    if (unlink(layout_.vinefb.c_str()) != 0 && errno != ENOENT) {
+        if (error) *error = "could not remove " + layout_.vinefb + ": " + strerror(errno);
+        return false;
+    }
     error_.clear();
     booted_ = false;
     const std::string log_path = layout_.logs + "/prepare.log";
