@@ -74,6 +74,11 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
+      - name: Run audio server tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ pkg-config libpulse-dev libasound2-dev libasound2-plugins
+          sh app/src/main/cpp/tests/native/run_pulse_tests.sh
       - name: Run Android unit tests
         run: ./gradlew --no-daemon -PwayondroidDebugSuffix=.debug.ci :app:testDebugUnitTest
       - uses: actions/upload-artifact@v6

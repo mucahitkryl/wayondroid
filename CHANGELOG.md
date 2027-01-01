@@ -2,6 +2,7 @@
 
 ## Yayımlanmamış
 
+- Misafirin sesi kısa bir gecikmede artık yaklaşık 0,3 saniye kesilmiyor: ses sunucusu akışı yeniden açtırmıyor.
 - Debug APK, GPU hızlandırma kütüphanelerini (`libvine_kumquat`, `libgfxstream_backend`, `libvine_vk_gfxstream`) içeriyor. Kütüphaneler GitHub Actions'ta derleniyor.
 - GPU hızlandırma, Vulkan 1.1 sürücülü Adreno telefonlarda (Galaxy S22) GPU sunucusunu çökertmiyor.
 - Çekirdeği SVE sunmayan ARM64 cihazlarda Lavapipe, yazılımsal çizim için işlemci modelinden SVE türetmeden başlatılıyor.

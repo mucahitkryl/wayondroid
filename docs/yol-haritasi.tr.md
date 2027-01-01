@@ -29,8 +29,11 @@ Durum, kaynak koda ve kayıtlı cihaz testlerine göre yazıldı. Bir aşama, ka
 - [x] Açılış, Ayarlar, dosya ve ayar kalıcılığı (yazılımsal grafik).
 - [x] GPU hızlandırmayla açılış ve kaydırma. S22'de 2 GB RAM'li misafirde açılış 50,5–57,5 saniyeden 25,1–26,6 saniyeye indi, Ayarlar'da kaydırma 20–21,5 FPS'ten 51,5–54,7 FPS'e çıktı.
 - [x] Grafik hizmeti takılması. GPU açıkken hizmet 90 kez başlatıldı, takılma olmadı; düzeltmesiz 60 başlatmada 4 takılma vardı.
-- [ ] GPU açıkken dosya ve ayar kalıcılığı.
-- [ ] Ses, ağ, ekranı kilitleyip açma ve ana sistemden geri dönme.
+- [x] GPU açıkken dosya ve ayar kalıcılığı (bir yeniden başlatma).
+- [x] Ağ: DNS, HTTP, HTTPS ve misafir tarayıcısı.
+- [x] Ana sisteme geçip dönme ve ekranı 20 saniye kilitleyip açma.
+- [x] Ses çıkışı. Akış ara sıra yaklaşık 0,3 saniye kesiliyordu, düzeltildi.
+- [ ] Uzun süre kapalı ekranda arka planda çalışma.
 - [ ] Uzun süreli kullanım: bellek, sıcaklık ve pil ölçümü.
 
 ## Sonraki aşamaların kapsamı

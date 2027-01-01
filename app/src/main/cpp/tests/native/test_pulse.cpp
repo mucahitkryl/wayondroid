@@ -104,7 +104,7 @@ void test_simple(const std::string& server, Tap& tap) {
 // The device pulls `burst_ms` at a time; the HAL's buffer is 1024 frames
 // (21 ms), smaller than what AAudio pulls at once
 void test_alsa(const std::string& server, Tap& tap, unsigned buffer_frames, unsigned burst_ms) {
-    const bool underruns_ok = burst_ms * 48 > buffer_frames;
+    const bool gaps = burst_ms * 48 > buffer_frames;
     printf("[ALSA pulse plugin, as the HAL uses it: %u-frame buffer, %u ms pulls]\n", buffer_frames, burst_ms);
     tap.clear();
     setenv("PULSE_SERVER", server.c_str(), 1);
@@ -130,11 +130,7 @@ void test_alsa(const std::string& server, Tap& tap, unsigned buffer_frames, unsi
     while (r == 0 && done < data.size() / 2) {
         const size_t n = std::min<size_t>(1024, data.size() / 2 - done);
         const snd_pcm_sframes_t w = snd_pcm_writei(pcm, data.data() + 2 * done, n);
-        if (w == -EPIPE && underruns_ok) {
-            // An underrun: the HAL prepares and writes on
-            r = snd_pcm_prepare(pcm);
-            continue;
-        }
+        // Not even on an underrun: the HAL's answer to EPIPE is a new stream
         if (w < 0) {
             r = (int)w;
             break;
@@ -145,7 +141,7 @@ void test_alsa(const std::string& server, Tap& tap, unsigned buffer_frames, unsi
     r = snd_pcm_drain(pcm);
     CHECK(r == 0, "drain: %s", snd_strerror(r));
     snd_pcm_close(pcm);
-    if (underruns_ok) return; // gaps: what came through is not one sequence
+    if (gaps) return; // silence in between: what came through is not one sequence
     const auto got = tap.audible();
     CHECK(same_samples(got, data), "played %zu bytes, wrote %zu, in order", got.size(), data.size() * 2);
 }

@@ -128,7 +128,7 @@ struct Playback {
     // ALSA pulse plugin does) stays in step.
     int64_t missing = 0;
     bool corked = false, prebuffering = true;
-    bool started_event = false, underflow_event = false;
+    bool started_event = false;
 
     std::unique_ptr<Device> device; // last: stopped before the rest goes
 
@@ -149,7 +149,6 @@ struct Playback {
                 playing_for += got;
                 if (got < bytes) {
                     underrun_for += bytes - got;
-                    underflow_event = true;
                     if (prebuf) prebuffering = true;
                 } else {
                     underrun_for = 0;
@@ -343,27 +342,21 @@ void Connection::memblock(const Descriptor& d, const uint8_t* p) {
 
 void Connection::service() {
     for (auto& [index, s] : playbacks_) {
-        bool started, underflow;
-        int64_t queued, read_index;
+        bool started;
+        int64_t queued;
         {
             std::lock_guard<std::mutex> lock(s->mu);
             started = s->started_event;
-            underflow = s->underflow_event;
-            s->started_event = s->underflow_event = false;
+            s->started_event = false;
             queued = (int64_t)s->queue.size();
-            read_index = s->read_index;
         }
         if (started && version_ >= 13) {
             TagWriter w;
             w.u32(kStarted).u32(kInvalidIndex).u32(index);
             send_packet(w);
         }
-        if (underflow && queued == 0) {
-            TagWriter w;
-            w.u32(kUnderflow).u32(kInvalidIndex).u32(index);
-            if (version_ >= 23) w.s64(read_index);
-            send_packet(w);
-        }
+        // No UNDERFLOW: the ALSA plugin answers it by replacing the stream,
+        // which turns a few missing milliseconds into ~300 ms of silence
         int64_t missing;
         {
             // Like pa_memblockq_pop_missing: at least minreq, or anything
