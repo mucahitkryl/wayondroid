@@ -1,0 +1,200 @@
+From: wayondroid
+Origin: own
+
+Let the guest wake a sleeping ring consumer with a futex in the ring
+memory. A wake-up used to be a message on kumquat's socket, which its one
+main thread read and passed on: 25 to 34 of them per frame on a Galaxy S22.
+Before sleeping the consumer now checks the ring once more, so the guest
+needs to wake it only in ASG_HOST_STATE_NEED_NOTIFY. Replies wake a guest
+that sleeps on them. Guests without the matching Mesa patch (06) still
+work: their ASG_NOTIFY_AVAILABLE rings the same futex.
+
+diff --git a/host/address_space/include/gfxstream/host/address_space_graphics_types.h b/host/address_space/include/gfxstream/host/address_space_graphics_types.h
+--- a/host/address_space/include/gfxstream/host/address_space_graphics_types.h
++++ b/host/address_space/include/gfxstream/host/address_space_graphics_types.h
+@@ -106,6 +106,20 @@
+ };
+ 
+ struct asg_ring_config;
++
++// Wayondroid: futexes in the spare fields of to_host->config, so that either
++// side wakes the other directly through the shared ring memory.
++enum vine_asg_config {
++    // Set by a host whose consumer sleeps on VINE_ASG_DOORBELL
++    VINE_ASG_FUTEX = 24,
++    // Guest to host: bumped and woken when the host is in NEED_NOTIFY
++    VINE_ASG_DOORBELL = 25,
++    // Host to guest: bumped and woken after a reply if the guest sleeps
++    VINE_ASG_REPLY = 26,
++    VINE_ASG_REPLY_WAITER = 27,
++};
++#define VINE_ASG_FUTEX_MAGIC 0x56465458u
++
+ 
+ // Each context has a pair of ring buffers for communication
+ // to and from the host. There is another ring buffer for large xfers
+diff --git a/host/address_space/include/gfxstream/host/address_space_graphics.h b/host/address_space/include/gfxstream/host/address_space_graphics.h
+--- a/host/address_space/include/gfxstream/host/address_space_graphics.h
++++ b/host/address_space/include/gfxstream/host/address_space_graphics.h
+@@ -82,6 +82,8 @@
+ 
+     // For ConsumerCallbacks
+     AsgOnUnavailableReadStatus onUnavailableRead();
++    struct ring_buffer* toHostRing() const;
++    void wakeConsumer() const;
+ 
+     // Data layout
+     uint32_t mVersion = 1;
+diff --git a/host/address_space/address_space_graphics.cpp b/host/address_space/address_space_graphics.cpp
+--- a/host/address_space/address_space_graphics.cpp
++++ b/host/address_space/address_space_graphics.cpp
+@@ -14,6 +14,12 @@
+ 
+ #include "gfxstream/host/address_space_graphics.h"
+ 
++#include <errno.h>
++#include <linux/futex.h>
++#include <sys/syscall.h>
++#include <time.h>
++#include <unistd.h>
++
+ #include <memory>
+ #include <optional>
+ 
+@@ -25,6 +31,20 @@
+ 
+ namespace gfxstream {
+ namespace host {
++
++namespace {
++
++// The futexes are in memory shared between processes: not FUTEX_PRIVATE_FLAG
++ int vineFutexWait(uint32_t* addr, uint32_t seen, const struct timespec* timeout) {
++    return syscall(__NR_futex, addr, FUTEX_WAIT, seen, timeout, nullptr, 0) == 0 ? 0 : errno;
++}
++
++ void vineFutexWake(uint32_t* addr) {
++    __atomic_fetch_add(addr, 1, __ATOMIC_SEQ_CST);
++    syscall(__NR_futex, addr, FUTEX_WAKE, 1, nullptr, nullptr, 0);
++}
++
++}  // namespace
+ 
+ struct AllocationCreateInfo {
+     bool virtioGpu;
+@@ -562,6 +582,7 @@
+     if (mCurrentConsumer) {
+         mExiting = 1;
+         mConsumerMessages.send(ConsumerCommand::Exit);
++        wakeConsumer();
+         mConsumerInterface.destroy(mCurrentConsumer);
+     }
+ 
+@@ -611,6 +632,7 @@
+     }
+     case ASG_NOTIFY_AVAILABLE:
+         mConsumerMessages.trySend(ConsumerCommand::Wakeup);
++        wakeConsumer();
+         info->metadata = 0;
+         break;
+     case ASG_GET_CONFIG:
+@@ -619,9 +641,37 @@
+     }
+ }
+ 
++struct ring_buffer* AddressSpaceGraphicsContext::toHostRing() const {
++    return reinterpret_cast<struct ring_buffer*>(mRingAllocation.buffer +
++                                                 offsetof(struct asg_ring_storage, to_host));
++}
++
++void AddressSpaceGraphicsContext::wakeConsumer() const {
++    vineFutexWake(&toHostRing()->config[VINE_ASG_DOORBELL]);
++}
++
+ AsgOnUnavailableReadStatus AddressSpaceGraphicsContext::onUnavailableRead() {
+     ConsumerCommand cmd;
+-    mConsumerMessages.receive(&cmd);
++    struct ring_buffer* ring = toHostRing();
++    struct ring_buffer* large = reinterpret_cast<struct ring_buffer*>(
++        mRingAllocation.buffer + offsetof(struct asg_ring_storage, to_host_large_xfer));
++    const auto hasData = [](struct ring_buffer* r) {
++        return __atomic_load_n(&r->write_pos, __ATOMIC_SEQ_CST) !=
++               __atomic_load_n(&r->read_pos, __ATOMIC_SEQ_CST);
++    };
++    for (;;) {
++        const uint32_t seen = __atomic_load_n(&ring->config[VINE_ASG_DOORBELL], __ATOMIC_SEQ_CST);
++        // The guest writes to the ring and then looks at the state; this is
++        // the other way around, so one of the two sees the other. The guest
++        // leaves NEED_NOTIFY when it rings, hence the store on every round.
++        __atomic_store_n(&ring->state, ASG_HOST_STATE_NEED_NOTIFY, __ATOMIC_SEQ_CST);
++        __atomic_thread_fence(__ATOMIC_SEQ_CST);
++        if (mConsumerMessages.tryReceive(&cmd)) break;
++        if (hasData(ring) || hasData(large)) return AsgOnUnavailableReadStatus::kContinue;
++        const int err = vineFutexWait(&ring->config[VINE_ASG_DOORBELL], seen, nullptr);
++        // Not expected for shared memory; do not spin if it happens
++        if (err != 0 && err != EAGAIN && err != EINTR) usleep(1000);
++    }
+     switch (cmd) {
+         case ConsumerCommand::Wakeup:
+             return AsgOnUnavailableReadStatus::kContinue;
+@@ -644,6 +694,7 @@
+     if (mCurrentConsumer) {
+         mConsumerInterface.preSave(mCurrentConsumer);
+         mConsumerMessages.send(ConsumerCommand::PausePreSnapshot);
++        wakeConsumer();
+     }
+ }
+ 
+@@ -681,6 +732,7 @@
+ void AddressSpaceGraphicsContext::postSave() const {
+     if (mCurrentConsumer) {
+         mConsumerMessages.send(ConsumerCommand::ResumePostSnapshot);
++        wakeConsumer();
+         mConsumerInterface.postSave(mCurrentConsumer);
+     }
+ }
+diff --git a/host/ring_stream.cpp b/host/ring_stream.cpp
+--- a/host/ring_stream.cpp
++++ b/host/ring_stream.cpp
+@@ -15,7 +15,10 @@
+ #include "ring_stream.h"
+ 
+ #include <assert.h>
++#include <linux/futex.h>
+ #include <memory.h>
++#include <sys/syscall.h>
++#include <unistd.h>
+ 
+ #include "gfxstream/host/dma_device.h"
+ #include "gfxstream/common/logging.h"
+@@ -38,7 +41,22 @@
+     context.ring_config->transfer_size = 0;
+     context.ring_config->in_error = 0;
+ 
++    uint32_t* config = context.to_host->config;
++    config[VINE_ASG_DOORBELL] = 0;
++    config[VINE_ASG_REPLY] = 0;
++    config[VINE_ASG_REPLY_WAITER] = 0;
++    __atomic_store_n(&config[VINE_ASG_FUTEX], VINE_ASG_FUTEX_MAGIC, __ATOMIC_RELEASE);
++
+     return context;
++}
++
++// Wakes a guest that sleeps until there is a reply
++void WakeReplyWaiter(const struct asg_context& context) {
++    uint32_t* config = context.to_host->config;
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
++    if (!__atomic_load_n(&config[VINE_ASG_REPLY_WAITER], __ATOMIC_SEQ_CST)) return;
++    __atomic_fetch_add(&config[VINE_ASG_REPLY], 1, __ATOMIC_SEQ_CST);
++    syscall(__NR_futex, &config[VINE_ASG_REPLY], FUTEX_WAKE, 1, nullptr, nullptr, 0);
+ }
+ 
+ void SaveRingConfig(Stream* stream, const struct asg_ring_config& config) {
+@@ -116,6 +134,7 @@
+             mContext.from_host_large_xfer.ring,
+             &mContext.from_host_large_xfer.view,
+             data + sent, todo, 1);
++        WakeReplyWaiter(mContext);
+ 
+         sent += todo;
+     }

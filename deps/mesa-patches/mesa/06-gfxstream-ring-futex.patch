@@ -1,0 +1,169 @@
+From: wayondroid
+Origin: own
+
+Wake the host's ring consumer with the futex of gfxstream patch 06, and
+only when it sleeps. Every write used to end with a message on kumquat's
+socket unless the host was just rendering, even if it was awake and
+polling the ring. Waiting for a reply sleeps on a futex too, after a short
+spin, instead of calling sched_yield() until it arrives.
+
+diff --git a/src/gfxstream/guest/GoldfishAddressSpace/include/address_space_graphics_types.h b/src/gfxstream/guest/GoldfishAddressSpace/include/address_space_graphics_types.h
+--- a/src/gfxstream/guest/GoldfishAddressSpace/include/address_space_graphics_types.h
++++ b/src/gfxstream/guest/GoldfishAddressSpace/include/address_space_graphics_types.h
+@@ -100,6 +100,20 @@
+ };
+ 
+ struct asg_ring_config;
++
++// Wayondroid: futexes in the spare fields of to_host->config, so that either
++// side wakes the other directly through the shared ring memory.
++enum vine_asg_config {
++    // Set by a host whose consumer sleeps on VINE_ASG_DOORBELL
++    VINE_ASG_FUTEX = 24,
++    // Guest to host: bumped and woken when the host is in NEED_NOTIFY
++    VINE_ASG_DOORBELL = 25,
++    // Host to guest: bumped and woken after a reply if the guest sleeps
++    VINE_ASG_REPLY = 26,
++    VINE_ASG_REPLY_WAITER = 27,
++};
++#define VINE_ASG_FUTEX_MAGIC 0x56465458u
++
+ 
+ // Each context has a pair of ring buffers for communication
+ // to and from the host. There is another ring buffer for large xfers
+diff --git a/src/gfxstream/guest/GoldfishAddressSpace/include/AddressSpaceStream.h b/src/gfxstream/guest/GoldfishAddressSpace/include/AddressSpaceStream.h
+--- a/src/gfxstream/guest/GoldfishAddressSpace/include/AddressSpaceStream.h
++++ b/src/gfxstream/guest/GoldfishAddressSpace/include/AddressSpaceStream.h
+@@ -37,6 +37,7 @@
+     bool isInError() const;
+     ssize_t speculativeRead(unsigned char* readBuffer, size_t trySize);
+     void notifyAvailable();
++    void waitForReply();
+     uint32_t getRelativeBufferPos(uint32_t pos);
+     void advanceWrite();
+     void ensureConsumerFinishing();
+diff --git a/src/gfxstream/guest/GoldfishAddressSpace/AddressSpaceStream.cpp b/src/gfxstream/guest/GoldfishAddressSpace/AddressSpaceStream.cpp
+--- a/src/gfxstream/guest/GoldfishAddressSpace/AddressSpaceStream.cpp
++++ b/src/gfxstream/guest/GoldfishAddressSpace/AddressSpaceStream.cpp
+@@ -5,9 +5,12 @@
+ #include "AddressSpaceStream.h"
+ 
+ #include <errno.h>
++#include <linux/futex.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/syscall.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #include "VirtGpu.h"
+@@ -16,6 +19,25 @@
+ 
+ static const size_t kReadSize = 512 * 1024;
+ static const size_t kWriteOffset = kReadSize;
++
++// How long to poll for a reply before sleeping: most take 20 to 60 us
++static const int64_t kReplySpinNs = 50 * 1000;
++
++static int64_t monotonicNs() {
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
++}
++
++// The futexes are in memory shared between processes: not FUTEX_PRIVATE_FLAG
++static int vineFutexWait(uint32_t* addr, uint32_t seen, const struct timespec* timeout) {
++    return syscall(__NR_futex, addr, FUTEX_WAIT, seen, timeout, nullptr, 0) == 0 ? 0 : errno;
++}
++
++static void vineFutexWake(uint32_t* addr) {
++    __atomic_fetch_add(addr, 1, __ATOMIC_SEQ_CST);
++    syscall(__NR_futex, addr, FUTEX_WAKE, 1, nullptr, nullptr, 0);
++}
+ 
+ AddressSpaceStream::AddressSpaceStream(address_space_handle_t handle, uint32_t version,
+                                        struct asg_context context, uint64_t ringOffset,
+@@ -263,6 +285,8 @@
+         }
+     }
+ 
++    // Pairs with the host, which stores its state and then checks the ring
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+     bool isRenderingAfter = ASG_HOST_STATE_RENDERING == __atomic_load_n(m_context.host_state, __ATOMIC_ACQUIRE);
+ 
+     if (!isRenderingAfter) {
+@@ -332,6 +356,8 @@
+     }
+ 
+ 
++    // Pairs with the host, which stores its state and then checks the ring
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+     bool isRenderingAfter = ASG_HOST_STATE_RENDERING == __atomic_load_n(m_context.host_state, __ATOMIC_ACQUIRE);
+ 
+     if (!isRenderingAfter) {
+@@ -384,8 +410,7 @@
+                 &m_context.from_host_large_xfer.view);
+ 
+         if (!readAvail) {
+-            ring_buffer_yield();
+-            backoff();
++            waitForReply();
+             continue;
+         }
+ 
+@@ -406,8 +431,45 @@
+     return actuallyRead;
+ }
+ 
++void AddressSpaceStream::waitForReply() {
++    const auto available = [this] {
++        return ring_buffer_available_read(m_context.from_host_large_xfer.ring,
++                                          &m_context.from_host_large_xfer.view) != 0;
++    };
++    uint32_t* config = m_context.to_host->config;
++    const int64_t start = monotonicNs();
++    do {
++        if (available()) return;
++        ring_buffer_yield();
++    } while (monotonicNs() - start < kReplySpinNs);
++    if (__atomic_load_n(&config[VINE_ASG_FUTEX], __ATOMIC_ACQUIRE) != VINE_ASG_FUTEX_MAGIC) return;
++
++    const uint32_t seen = __atomic_load_n(&config[VINE_ASG_REPLY], __ATOMIC_SEQ_CST);
++    __atomic_store_n(&config[VINE_ASG_REPLY_WAITER], 1, __ATOMIC_SEQ_CST);
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
++    if (!available()) {
++        // The caller looks again; the timeout is for a host that went away
++        const struct timespec timeout = {0, 100 * 1000 * 1000};
++        vineFutexWait(&config[VINE_ASG_REPLY], seen, &timeout);
++    }
++    __atomic_store_n(&config[VINE_ASG_REPLY_WAITER], 0, __ATOMIC_SEQ_CST);
++}
++
+ void AddressSpaceStream::notifyAvailable() {
+     MESA_TRACE_SCOPE("PING");
++    uint32_t* config = m_context.to_host->config;
++    if (__atomic_load_n(&config[VINE_ASG_FUTEX], __ATOMIC_ACQUIRE) == VINE_ASG_FUTEX_MAGIC) {
++        __atomic_thread_fence(__ATOMIC_SEQ_CST);
++        uint32_t state = ASG_HOST_STATE_NEED_NOTIFY;
++        // Ring once; the host is on its way from then on
++        if (__atomic_compare_exchange_n(&m_context.to_host->state, &state,
++                                        (uint32_t)ASG_HOST_STATE_CAN_CONSUME, false,
++                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
++            vineFutexWake(&config[VINE_ASG_DOORBELL]);
++            ++m_notifs;
++        }
++        return;
++    }
+     struct address_space_ping request;
+     request.metadata = ASG_NOTIFY_AVAILABLE;
+     request.resourceId = m_resourceId;
+@@ -541,6 +603,8 @@
+         }
+     }
+ 
++    // Pairs with the host, which stores its state and then checks the ring
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+     bool isRenderingAfter = ASG_HOST_STATE_RENDERING == __atomic_load_n(m_context.host_state, __ATOMIC_ACQUIRE);
+ 
+     if (!isRenderingAfter) {
