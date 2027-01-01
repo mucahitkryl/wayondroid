@@ -169,10 +169,12 @@ fun VMDisplayScreen(instanceId: String, onBack: () -> Unit, modifier: Modifier =
 @Composable
 private fun StatusOverlay(visible: Boolean, name: String, status: VMStatus, error: String?, showHint: Boolean, onClose: () -> Unit) {
     if (!visible) return
+    // Once the guest is gone its last frame must not shine through
+    val ended = status == VMStatus.ERROR || status == VMStatus.STOPPED
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.9f)),
+            .background(Color.Black.copy(alpha = if (ended) 1f else 0.9f)),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {

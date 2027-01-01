@@ -69,7 +69,10 @@ if [ $init = 1 ]; then
   if [ -e "$run/../init-crash" ]; then sleep 0.3; exit 3; fi
   sleep 0.5
   echo 1 > "$run/boot_completed"
-  exec sleep 1000
+  while :; do
+    if [ -e "$run/../init-reboot" ]; then c=$(cat "$run/../init-reboot"); rm "$run/../init-reboot"; exit "$c"; fi
+    sleep 0.1
+  done
 fi
 [ "$1" = /system/bin/sh ] && shift && set -- sh "$@"
 PATH=$here/fakebin:$PATH exec "$@"
@@ -499,6 +502,22 @@ def main():
     check(read(os.path.join(W, "wl-stale.txt")) == "False", "the last run's vinefb is gone before vine_wl starts")
     check(read(os.path.join(R, "system/etc/init/vold.rc")).count("libvine_vold_shim") == 1, "vold.rc patched once")
     os.unlink(os.path.join(W, "init-crash"))
+
+    print("[the guest restarts and powers off by itself]")
+    def init_ends(code):
+        with open(os.path.join(W, "init-reboot.new"), "w") as f:
+            f.write(code)
+        os.rename(os.path.join(W, "init-reboot.new"), os.path.join(W, "init-reboot"))
+
+    ok, text = h.call("start", name, inst)
+    check(ok and h.wait_state(name, "running") is not None, "start: " + text)
+    init_ends("129")
+    check(h.wait_state(name, "booting") is not None, "a restart from inside boots again")
+    check(h.wait_state(name, "running") is not None, "running after the restart")
+    orphan = int(read(os.path.join(W, "orphan.pid")).strip() or 0)
+    init_ends("130")
+    check(h.wait_state(name, "stopped") is not None, "a power off from inside is a stop, not an error")
+    check(wait_for(lambda: not alive(orphan)), "nothing is left after the power off")
 
     print("[64-bit audio HAL kept]")
     name64 = "fedcba98-4567-89ef-0123-456789abcdef"

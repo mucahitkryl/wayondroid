@@ -7,6 +7,7 @@
 - Misafirin `/system` ve `/vendor` bölümleri artık salt okunur.
 - RAM sınırı isteğe bağlı ve varsayılan olarak kapalı: misafirin arka plan uygulamaları yalnızca telefonun belleği azaldığında kapatılıyor. Mevcut ortamların sınırı ortam sayfasından değiştirilebiliyor.
 - Misafir, telefonun gerçek pil düzeyini ve şarj durumunu gösteriyor.
+- Misafirin kendi menüsündeki Kapat ve Yeniden başlat çalışıyor. Kapanış "Shutting down" ekranında takılıyordu; artık S22'de Android 16 yaklaşık 7 saniyede kapanıyor.
 - Misafirin durum çubuğu, telefonun yuvarlak köşelerinin altında kalmıyor; saat ve pil kamera deliğinin ortasıyla aynı hizada.
 - Misafir, telefon ekranının hâlâ okuduğu tampona çizemiyor: ekrana GPU'da alınan kendi kopyamız veriliyor.
 - Misafirin ekran birleştiricisi, uygulamalara tamponların ne zaman boşaldığını doğru bildiriyor. Bu bilgi kayboluyordu ve uygulamalar, ekranın hâlâ okuduğu görüntünün üzerine çizebiliyordu.

@@ -26,6 +26,7 @@ namespace {
 
 const char* const kStateNames[] = {"stopped", "booting", "running", "error", "paused"};
 const int64_t kBinderdStartMs = 10000;
+constexpr int kInitRestarted = 129, kInitPoweredOff = 130; // reboot(2) in the guest: 128 + SIGHUP, SIGINT
 
 // Android's default PATH (init sets it, init.environ.rc does not)
 const char* const kGuestPath =
@@ -436,6 +437,14 @@ void Instance::poll() {
     }
     if (exited(keeper_pid_, &code)) {
         keeper_pid_ = -1;
+        // tawcroot's exit codes for a guest that shut itself down
+        if (code == kInitPoweredOff) return stop();
+        if (code == kInitRestarted && booted_) {
+            stop();
+            if (!start(&why)) fail("Android could not restart: " + why);
+            return;
+        }
+        if (code == kInitRestarted) return fail("Android restarted before it had finished booting");
         return fail("Android stopped (init exited with " + std::to_string(code) + ")");
     }
     if (exited(binderd_pid_, &code)) {

@@ -10,6 +10,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/reboot.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/vfs.h>
@@ -38,9 +39,19 @@ static int put(const char *path, const char *s)
 	return n == (ssize_t)strlen(s) ? 0 : -1;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	char buf[256];
+	if (argc > 1) {
+		/* Only init may; it ends with 128 + the signal a pid
+		 * namespace's init would get. */
+		pid_t k = fork();
+		int st = 0;
+		if (k == 0) _exit(reboot(RB_POWER_OFF) == -1 && errno == EPERM ? 0 : 1);
+		if (k < 0 || waitpid(k, &st, 0) != k || st) return 50;
+		reboot(strcmp(argv[1], "restart") ? RB_POWER_OFF : RB_AUTOBOOT);
+		return 51;
+	}
 	struct statfs sf;
 	if (statfs(CG, &sf) != 0 || sf.f_type != 0x63677270) return 1;
 	if (slurp("/proc/self/cgroup", buf, sizeof buf) < 0 ||
@@ -78,6 +89,9 @@ int main(void)
 	if (rmdir(CG "/a") == 0 || errno != EBUSY) return 16;
 
 	if (put(CG "/a/cgroup.kill", "1") != 0) return 20;
+	/* Nobody waited for it yet, still the cgroup is empty at once */
+	if (slurp(CG "/a/cgroup.events", buf, sizeof buf) < 0 ||
+	    !strstr(buf, "populated 0")) return 24;
 	int status = 0;
 	if (waitpid(c, &status, 0) != c || !WIFSIGNALED(status) ||
 	    WTERMSIG(status) != SIGKILL) return 21;

@@ -821,6 +821,19 @@ test(prod_fence_merge)
 	rh_rmrf(FAKE_ROOTFS);
 }
 
+test(prod_init_reboot)
+{
+	rh_rmrf(FAKE_ROOTFS);
+	test_true(build_rootfs());
+	const char *off[] = { "-r", FAKE_ROOTFS, "--init", "--cgroup", "--",
+		"/bin/static_cgroup_check", "poweroff", NULL };
+	test_int_eq(run_with(off), 130);
+	const char *restart[] = { "-r", FAKE_ROOTFS, "--init", "--cgroup", "--",
+		"/bin/static_cgroup_check", "restart", NULL };
+	test_int_eq(run_with(restart), 129);
+	rh_rmrf(FAKE_ROOTFS);
+}
+
 test(prod_cgroup_session)
 {
 	rh_rmrf(FAKE_ROOTFS);

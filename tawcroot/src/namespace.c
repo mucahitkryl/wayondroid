@@ -937,8 +937,29 @@ int tawcroot_namespace_peer_ids(long pid, uint32_t *uid, uint32_t *gid)
     return 1;
 }
 
+/* Android's init ends a shutdown with reboot(2) and, should that return,
+ * tries again forever. In a real pid namespace the call ends init as if by
+ * SIGHUP (restart) or SIGINT (halt, power off); here init exits with the
+ * shell's codes for these, and the keeper outside acts on them. */
+static long namespace_reboot(const tawcroot_syscall_args *a, ucontext_t *uc)
+{
+    (void)uc;
+    long init = tawcroot_namespace.init_pid;
+    if (!init || TAWC_RAW(TAWC_SYS_getpid, 0, 0, 0, 0, 0, 0) != init) return TAWC_EPERM;
+    uint32_t magic2 = (uint32_t)a->b;
+    if ((uint32_t)a->a != 0xfee1dead ||
+        (magic2 != 672274793 && magic2 != 85072278 && magic2 != 369367448 && magic2 != 537993216))
+        return TAWC_EINVAL;
+    switch ((uint32_t)a->c) {
+    case 0x01234567: case 0xa1b2c3d4: tawc_exit_group(128 + 1); /* RESTART, RESTART2 */
+    case 0xcdef0123: case 0x4321fedc: tawc_exit_group(128 + 2); /* HALT, POWER_OFF */
+    default: return TAWC_EINVAL;
+    }
+}
+
 void tawcroot_namespace_register(void)
 {
+    tawcroot_dispatch_install(__NR_reboot, namespace_reboot);
     tawcroot_dispatch_install(TAWC_SYS_clone, clone_namespace);
     tawcroot_dispatch_install(TAWC_SYS_unshare, unshare_namespace);
     tawcroot_dispatch_install(TAWC_SYS_setns, setns_namespace);

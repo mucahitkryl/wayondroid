@@ -242,6 +242,11 @@ does it. Keep a snapshot only while iterating often.
    (rootfs preparation and binds: [rootless-boot.md](rootless-boot.md)).
 4. The vine agent reports boot completion, apps, icons, as on the root path.
 
+When the guest shuts itself down, init calls `reboot(2)`; tawcroot ends it
+with exit code 129 (restart) or 130 (power off, halt). The helper then boots
+the instance again or reports it as stopped. A restart before the boot has
+finished is an error, so a guest that cannot boot does not loop.
+
 ## Milestones
 
 1. ~~binderd + tawcroot shim, host tests: transaction/reply,

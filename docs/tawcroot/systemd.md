@@ -104,7 +104,8 @@ before the guest starts.
   registry. Write opens of `cgroup.procs|threads|kill` are moved to a
   reserved fd (≥1000) and a stacked fd-floor filter traps `write` on
   those fds only, so ordinary writes stay untrapped. Writing a pid moves
-  it; `1` to `cgroup.kill` SIGKILLs the subtree.
+  it; `1` to `cgroup.kill` SIGKILLs the subtree
+  and returns once it is empty (at most 1 s).
 - `/proc/<pid>/cgroup` is synthesized as `0::/<path>`; `statfs` under
   the tree reports `CGROUP2_SUPER_MAGIC`.
 

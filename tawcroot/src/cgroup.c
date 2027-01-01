@@ -37,6 +37,7 @@
 
 #define SLOTS 4096
 #define MAGIC 0x43475231
+#define KILL_WAIT_MS 1000
 /* pids first and dense: lookups scan 16 KiB, not the whole table. */
 struct registry {
     uint32_t magic, pad;
@@ -535,6 +536,22 @@ static long kill_tree(const char *dir)
         if (r->pid[i] && r->pid[i] != self && in_subtree(r->path[i], dir) && valid(r, i))
             (void)TAWC_RAW(__NR_kill, r->pid[i], 9 /*SIGKILL*/, 0, 0, 0, 0);
     reg_close(fd, r);
+
+    /* A reader of cgroup.events sleeps in poll(POLLPRI) until the cgroup is
+     * empty, and nothing here can wake it: Android's init waited its full
+     * 2.2 s for each service it killed. So the write returns only once the
+     * killed processes are gone, which takes them some ms. */
+    for (int ms = 0; ms < KILL_WAIT_MS; ms += 2) {
+        if ((fd = reg_open(&r)) < 0) return 0;
+        int left = 0;
+        for (int i = 0; i < SLOTS && !left; ++i)
+            left = r->pid[i] && r->pid[i] != self && in_subtree(r->path[i], dir) && valid(r, i);
+        if (!left) refresh_events(r, dir);
+        reg_close(fd, r);
+        if (!left) return 0;
+        struct { long sec, nsec; } ts = { 0, 2000000 };
+        (void)TAWC_RAW(TAWC_SYS_ppoll, 0, 0, (long)&ts, 0, 0, 0);
+    }
     return 0;
 }
 
