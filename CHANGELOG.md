@@ -12,6 +12,7 @@
 - Misafir, telefon ekranının hâlâ okuduğu tampona çizemiyor: ekrana GPU'da alınan kendi kopyamız veriliyor.
 - Misafirin ekran birleştiricisi, uygulamalara tamponların ne zaman boşaldığını doğru bildiriyor. Bu bilgi kayboluyordu ve uygulamalar, ekranın hâlâ okuduğu görüntünün üzerine çizebiliyordu.
 - GPU köprüsü, onu bekleyen çizim iş parçacıklarından düşük öncelikte çalışmıyor: Galaxy S22'de Ayarlar'da kaydırma yaklaşık %6 daha akıcı (120 Hz).
+- Misafir ile GPU köprüsü birbirini soket mesajıyla değil, ortak bellek üzerinden uyandırıyor. Galaxy S22'de geçişler 70–78 FPS'ten 77–93 FPS'e, Ayarlar'da kaydırma 103–107'den 112–115 FPS'e çıktı (120 Hz) ve işlemci kullanımı azaldı.
 - Kare hızı listesi yalnızca telefon ekranının gösterebildiği hızları sunuyor. Galaxy S22'de 90 Hz seçilince ekran 60 Hz'te çalışıyordu.
 - Açılış animasyonu ağır çekimde oynamıyor: kareler, grafiğin yetişebildiği hıza seyreltiliyor.
 - Misafirin sesi kısa bir gecikmede artık yaklaşık 0,3 saniye kesilmiyor: ses sunucusu akışı yeniden açtırmıyor.

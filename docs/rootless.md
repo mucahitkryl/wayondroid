@@ -180,6 +180,12 @@ GPU. Built by `scripts/gpu/build-gpu.sh` (staged in jniLibs).
   buffers (`display/frame_copier.cpp`, a GL blit), and such a buffer is
   reused only after its release fence. Without GL for the copy the guest's
   buffer is shown directly.
+- **Waking each other:** commands and replies go through a ring in shared
+  memory. Either side sleeps on a futex in the ring's spare config words
+  (`VINE_ASG_*`, gfxstream and mesa patches 06) and the other rings it only
+  when it sleeps. Upstream sends a kumquat message for that, 25 to 34 per
+  frame on a Galaxy S22. A guest driver without the patch still works: its
+  messages ring the same futex.
 
 - **Older drivers** (Vulkan 1.1, e.g. the Galaxy S22's Adreno 730): the host
   backend submits through `vkQueueSubmit` when there is no `vkQueueSubmit2`

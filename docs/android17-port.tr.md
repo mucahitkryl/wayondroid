@@ -55,7 +55,17 @@ Geçişler (uygulama açma ve kapama, son uygulamalar, bildirim paneli) kaydırm
 - Orta çekirdekleri hızlandırmak geçişleri düzeltmedi. Android'in performans ipucu arayüzünü (`PerformanceHintManager`) S22 desteklemiyor.
 - 90 ve 96 Hz: misafir daha düzenli çiziyor, ama S22 ekranı iki istekte de 60 Hz'te çalışıyor. 96 Hz'i `preferredDisplayModeId` ile istemek ekranı 24 Hz'te bıraktı. Bu yüzden iki seçenek de S22'de sunulmuyor.
 
-Sıradaki aday, kare başına köprüye gidip gelmeyi azaltmak.
+Köprü trafiği sayıldı: uygulamanın her karesine 25–34 uyandırma mesajı düşüyordu. Hepsi kumquat'ın tek iş parçacıklı soketinden geçiyordu ve misafir yanıtları `sched_yield()` ile dönerek bekliyordu. Artık iki taraf birbirini ortak bellekteki futex ile uyandırıyor; misafir bunu yalnızca sunucu uyuyorsa yapıyor (gfxstream ve mesa yamaları 06). Aynı telefonda eski, yeni, eski, yeni sırasıyla, 120 Hz (eski 4, yeni 6 tur):
+
+| | Eski | Yeni |
+|---|---|---|
+| Geçişler, FPS | 70–78 | 77–93 |
+| Geçişlerde kaçan tazeleme | %33–47 | %20–29 |
+| Ayarlar'da kaydırma, FPS | 103–107 | 112–115 |
+| Kaydırırken misafirin işlemci kullanımı (çekirdek) | 3,8 | 3,3–3,5 |
+| Ana ekranda sayfa kaydırma, FPS | 80–94 | 94–99 (bir tur 76) |
+
+Geçişler hâlâ tam akıcı değil. Uygulama her karede yaklaşık 7–8 kez sunucunun yanıtını bekliyor; sıradaki aday bu sayıyı azaltmak.
 
 Misafirin GPU sürücüsü "çizim bitti" işaretlerini eventfd olarak veriyor. Çekirdek bunları birleştiremediği için (`SYNC_IOC_MERGE`) SurfaceFlinger'ın tampon bırakma işaretleri kayboluyordu; motor artık birleştirmeyi kendisi yapıyor (`tawcroot/src/syscalls_fd.c`). Bu, kaydırırken görülen kararmayı tek başına gidermedi. Telefon tarafında da tamponlar ekran bırakmadan geri veriliyordu (bir ölçümde 1100 karenin 262'sinde, ortalama 3,1 ms, en çok 11,6 ms erken); artık bırakma işareti bekleniyor. Bu da yetmedi: misafirin ekran sürücüsü (Waydroid hwcomposer) bırakma işaretini hiç dinlemiyor ve tamponu iki kare sonra yeniden kullanıyor. Yaklaşık 1200 karenin 12'sinde telefon ekranı bırakmadan üzerine yazıldığı ölçüldü. Artık ekrana GPU'da alınan kendi kopyamız veriliyor (`display/frame_copier.cpp`); aynı ölçümde üzerine yazılan kare 0, kopya ortalama 0,7 ms. Ekran kaydı kararmayı göstermediği için sonuç ancak gözle doğrulanabilir.
 
