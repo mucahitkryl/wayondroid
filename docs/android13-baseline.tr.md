@@ -1,5 +1,7 @@
 # Rootsuz Android 13 doğrulaması
 
+Projenin hedefi ve sıralı aşamaları: [Yol haritası](yol-haritasi.tr.md).
+
 ## Kaynak incelemesi
 
 Wayondroid tabanı `99f64b19a62500f03ee3b82175fe06ebcf54299c`. Upstream, Galaxy S24 Exynos üzerinde Android 17 ana sisteminde LineageOS 20 (Android 13) misafirini açtığını bildiriyor. Samsung Galaxy S22 SM-S901E, Android 16, Snapdragon 8 Gen 1, Adreno 730 ve 8 GB RAM ilk fiziksel test hedefi. Uygulamanın `compileSdk = 37` ve `targetSdk = 37` değerleri ana sistem APK’sına ait. [Wayondroid kaynak ve test kapsamı](https://github.com/yoro1836/wayondroid/tree/99f64b19a62500f03ee3b82175fe06ebcf54299c)
