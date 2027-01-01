@@ -8,6 +8,8 @@
 
 </div>
 
+[Bu fork için Türkçe teknik inceleme ve Galaxy S22 test kılavuzu](docs/android13-baseline.tr.md) · [Değişiklik günlüğü](CHANGELOG.md)
+
 Wayondroid boots Waydroid's LineageOS 20 (Android 13) images inside a normal
 Android app on a stock, unrooted phone. There is no VM and no kernel module:
 the guest's own `init`, `zygote`, `system_server`, SurfaceFlinger and apps
