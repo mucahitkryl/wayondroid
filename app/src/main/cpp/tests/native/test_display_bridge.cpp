@@ -13,6 +13,7 @@ using namespace vine::display;
 
 // CPU frames only: the GPU presenter needs a real SurfaceFlinger
 namespace vine::display {
+FrameCopier::~FrameCopier() = default;
 GpuPresenter::~GpuPresenter() = default;
 bool GpuPresenter::supported() { return false; }
 void GpuPresenter::set_vinefb(const std::string&) {}

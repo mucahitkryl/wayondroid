@@ -167,15 +167,19 @@ GPU. Built by `scripts/gpu/build-gpu.sh` (staged in jniLibs).
 - **Host:** `vine_kumquat` (`gpu/kumquat`) is rutabaga's kumquat server
   over `libgfxstream_backend.so`, plus the gralloc service
   (`deps/rutabaga-patches`) and an AHardwareBuffer socket.
-- **Frames, no copies:** with `ro.hardware.gralloc=vine` the
+- **Frames, one copy on the GPU:** with `ro.hardware.gralloc=vine` the
   hwcomposer sends each buffer's handle over `android_wlegl`; vine_wl
   writes its resource id into the vinefb header (`gpu_resource`);
   DisplayBridge asks vine_kumquat for that ColorBuffer's AHB once
   (abstract socket `gpu_ahb_socket()`, `tawc_gfxstream_lookup_ahb`) and
   shows it on a child SurfaceControl of the view's window
-  (`display/gpu_presenter.cpp`, Android 10+). vine_wl releases a buffer
-  once the display is done with it: the presenter waits for the previous
-  buffer's release fence before it reports the next frame as shown.
+  (`display/gpu_presenter.cpp`, Android 10+). Waydroid's hwcomposer has no
+  release fences (`releaseFenceFd = -1`) and ignores `wl_buffer.release`, so
+  the guest draws into a buffer again two frames later even while the phone
+  still shows it. What goes on screen is therefore a copy in one of our own
+  buffers (`display/frame_copier.cpp`, a GL blit), and such a buffer is
+  reused only after its release fence. Without GL for the copy the guest's
+  buffer is shown directly.
 
 - **Older drivers** (Vulkan 1.1, e.g. the Galaxy S22's Adreno 730): the host
   backend submits through `vkQueueSubmit` when there is no `vkQueueSubmit2`

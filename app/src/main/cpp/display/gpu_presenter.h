@@ -1,5 +1,7 @@
 #pragma once
 
+#include "frame_copier.h"
+
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #include <cstdint>
@@ -12,10 +14,9 @@ struct ASurfaceControl;
 
 namespace vine::display {
 
-// Shows guest frames that stay on the host GPU (vinefb gpu_resource)
-// without copying them: the GPU server hands over each resource's
-// AHardwareBuffer once, and frames go to a child SurfaceControl of the
-// window. Needs Android 10's SurfaceControl NDK; supported() is false
+// Shows guest frames that stay on the host GPU (vinefb gpu_resource): the
+// GPU server hands over each resource's AHardwareBuffer once, and a copy of
+// each frame, made on the GPU, goes to a child SurfaceControl of the window. Needs Android 10's SurfaceControl NDK; supported() is false
 // before that and the caller keeps to CPU frames.
 class GpuPresenter {
 public:
@@ -49,6 +50,8 @@ private:
     void drop_buffers();
 
     std::string vinefb_path_;
+    FrameCopier copier_;
+    int64_t no_buffer_since_ms_ = 0; // all of the copier's buffers are with the display
     std::shared_ptr<ShownAck> ack_; // outlives us in pending transactions
     ANativeWindow* window_ = nullptr;
     ASurfaceControl* control_ = nullptr;

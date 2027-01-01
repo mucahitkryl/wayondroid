@@ -8,7 +8,7 @@
 - RAM sınırı isteğe bağlı ve varsayılan olarak kapalı: misafirin arka plan uygulamaları yalnızca telefonun belleği azaldığında kapatılıyor. Mevcut ortamların sınırı ortam sayfasından değiştirilebiliyor.
 - Misafir, telefonun gerçek pil düzeyini ve şarj durumunu gösteriyor.
 - Misafirin durum çubuğu, telefonun yuvarlak köşelerinin altında kalmıyor; saat ve pil kamera deliğinin ortasıyla aynı hizada.
-- Misafir, telefon ekranının hâlâ okuduğu tampona çizmiyor (S22'de kaydırırken karelerin yaklaşık yarısında birkaç ms erken bırakılıyordu).
+- Misafir, telefon ekranının hâlâ okuduğu tampona çizemiyor: ekrana GPU'da alınan kendi kopyamız veriliyor.
 - Misafirin ekran birleştiricisi, uygulamalara tamponların ne zaman boşaldığını doğru bildiriyor. Bu bilgi kayboluyordu ve uygulamalar, ekranın hâlâ okuduğu görüntünün üzerine çizebiliyordu.
 - Açılış animasyonu ağır çekimde oynamıyor: kareler, grafiğin yetişebildiği hıza seyreltiliyor.
 - Misafirin sesi kısa bir gecikmede artık yaklaşık 0,3 saniye kesilmiyor: ses sunucusu akışı yeniden açtırmıyor.

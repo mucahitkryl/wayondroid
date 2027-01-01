@@ -3,6 +3,7 @@
 #include "../utils/vine_log.h"
 
 #include <android/rect.h>
+#include <atomic>
 #include <cerrno>
 #include <condition_variable>
 #include <cstddef>
@@ -47,6 +48,7 @@ struct Api {
     void (*get_controls)(ASurfaceTransactionStats*, ASurfaceControl***, size_t*);
     void (*release_controls)(ASurfaceControl**);
     int (*previous_release_fence)(ASurfaceTransactionStats*, ASurfaceControl*);
+    int (*present_fence)(ASurfaceTransactionStats*);
     bool ok = false;
 };
 
@@ -68,7 +70,8 @@ const Api& api() {
                sym(x.set_on_complete, "ASurfaceTransaction_setOnComplete") &&
                sym(x.get_controls, "ASurfaceTransactionStats_getASurfaceControls") &&
                sym(x.release_controls, "ASurfaceTransactionStats_releaseASurfaceControls") &&
-               sym(x.previous_release_fence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
+               sym(x.previous_release_fence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd") &&
+               sym(x.present_fence, "ASurfaceTransactionStats_getPresentFenceFd");
         sym(x.set_frame_rate, "ASurfaceTransaction_setFrameRate");
         return x;
     }();
@@ -83,13 +86,15 @@ int64_t now_ms() {
 
 } // namespace
 
-// Writes vinefb's host_shown_seq once a frame has replaced the one before
-// it: the guest draws into an older buffer only then. That a transaction
-// completed is not enough, the display may still read the previous buffer
-// until its release fence signals; the guest's next frame then showed up as
-// dark areas over this one. Transactions finish on a binder thread, maybe
-// after the presenter is gone, and the fences are waited for on a thread of
-// our own.
+// Keeps which buffers the display is done with, for our own copies and, in
+// vinefb's host_shown_seq, for the guest's. That a transaction completed is
+// not enough, the display may still read the previous buffer until its
+// release fence signals. When the display takes several transactions at
+// once, as it does while it leaves a low refresh rate, only one of them gets
+// that fence. Another one waits until it is on screen itself, and one that
+// never gets there says nothing about the buffer before it.
+// Transactions finish on a binder thread, maybe after the presenter is gone,
+// and the fences are waited for on a thread of our own.
 class GpuPresenter::ShownAck {
 public:
     explicit ShownAck(const std::string& path)
@@ -102,14 +107,17 @@ public:
         cv_.notify_one();
         thread_.join();
         for (const Shown& s : queue_)
-            if (s.fence >= 0) close(s.fence);
+            for (int fence : {s.release, s.present})
+                if (fence >= 0) close(fence);
         if (fd_ >= 0) close(fd_);
     }
-    // Takes the fence, -1 if the previous buffer is free already
-    void shown(uint32_t seq, int fence) {
+    // True once the display is done with the buffer that held this frame
+    bool done_with(uint32_t seq) const { return have_.load() && (int32_t)(last_.load() - seq) > 0; }
+    // Takes the fences, -1 for one that isn't there
+    void shown(uint32_t seq, int release, int present) {
         {
             std::lock_guard<std::mutex> lock(mu_);
-            queue_.push_back({seq, fence});
+            queue_.push_back({seq, release, present});
         }
         cv_.notify_one();
     }
@@ -117,27 +125,33 @@ public:
 private:
     struct Shown {
         uint32_t seq;
-        int fence;
+        int release, present;
     };
+    static void wait_for(int fence) {
+        if (fence < 0) return;
+        pollfd p{fence, POLLIN, 0};
+        while (poll(&p, 1, kReleaseWaitMs) < 0 && errno == EINTR) {}
+        close(fence);
+    }
     void loop() {
         std::unique_lock<std::mutex> lock(mu_);
-        bool have = false;
-        uint32_t last = 0;
         for (;;) {
             cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
             if (stop_) return;
             const Shown s = queue_.front();
             queue_.pop_front();
             lock.unlock();
-            if (s.fence >= 0) {
-                pollfd p{s.fence, POLLIN, 0};
-                while (poll(&p, 1, kReleaseWaitMs) < 0 && errno == EINTR) {}
-                close(s.fence);
+            const bool known = s.release >= 0 || s.present >= 0;
+            if (s.release < 0) {
+                wait_for(s.present);
+            } else {
+                wait_for(s.release);
+                if (s.present >= 0) close(s.present);
             }
-            if (fd_ >= 0 && (!have || (int32_t)(s.seq - last) > 0)) {
-                have = true;
-                last = s.seq;
-                (void)!pwrite(fd_, &last, sizeof last, offsetof(VineFbHeader, host_shown_seq));
+            if (known && (!have_.load() || (int32_t)(s.seq - last_.load()) > 0)) {
+                last_.store(s.seq);
+                have_.store(true);
+                if (fd_ >= 0) (void)!pwrite(fd_, &s.seq, sizeof s.seq, offsetof(VineFbHeader, host_shown_seq));
             }
             lock.lock();
         }
@@ -147,6 +161,8 @@ private:
     std::condition_variable cv_;
     std::deque<Shown> queue_;
     bool stop_ = false;
+    std::atomic<bool> have_{false};
+    std::atomic<uint32_t> last_{0};
     int fd_;
     std::thread thread_; // last: it uses the rest
 };
@@ -165,7 +181,7 @@ void on_complete(void* data, ASurfaceTransactionStats* stats) {
     a.get_controls(stats, &controls, &count);
     if (count > 0) fence = a.previous_release_fence(stats, controls[0]); // ours is the only one
     if (controls) a.release_controls(controls);
-    p->ack->shown(p->seq, fence);
+    p->ack->shown(p->seq, fence, a.present_fence(stats));
     delete p;
 }
 } // namespace
@@ -212,16 +228,34 @@ bool GpuPresenter::present(uint32_t resource, uint32_t width, uint32_t height, u
     if (!a.ok || !window_ || !resource || !width || !height) return false;
     AHardwareBuffer* ahb = buffer(resource);
     if (!ahb) return false;
+    int fence = -1;
+    if (ack_ && copier_.usable()) {
+        // With the screen off nothing ever replaces a frame, and the display
+        // would seem to keep them all: after a while the oldest goes
+        const bool stuck = no_buffer_since_ms_ && now_ms() - no_buffer_since_ms_ > kReleaseWaitMs;
+        AHardwareBuffer* own = copier_.copy(
+            ahb, width, height, seq, [&](uint32_t s) { return stuck || ack_->done_with(s); }, &fence);
+        if (own) {
+            ahb = own;
+            no_buffer_since_ms_ = 0;
+        } else if (copier_.usable()) {
+            if (!no_buffer_since_ms_) no_buffer_since_ms_ = now_ms();
+            return false; // all on their way to the screen, the next look tries again
+        }
+    }
     if (!control_) {
         control_ = a.create_from_window(window_, "wayondroid-gpu");
-        if (!control_) return false;
+        if (!control_) {
+            if (fence >= 0) close(fence);
+            return false;
+        }
         rate_dirty_ = true;
     }
     // Over the window's own buffer, which the caller keeps at the frame's
     // size: the child takes the parent's scaling to the view
     const ARect rect{0, 0, (int32_t)width, (int32_t)height};
     ASurfaceTransaction* tx = a.tx_create();
-    a.set_buffer(tx, control_, ahb, -1);
+    a.set_buffer(tx, control_, ahb, fence); // takes the fence
     a.set_geometry(tx, control_, &rect, &rect, 0);
     a.set_transparency(tx, control_, kTransparencyOpaque);
     if (!shown_) a.set_visibility(tx, control_, kVisibilityShow);
@@ -296,6 +330,7 @@ void GpuPresenter::disconnect() {
 }
 
 void GpuPresenter::drop_buffers() {
+    copier_.reset();
     for (auto& b : buffers_) AHardwareBuffer_release(b.second);
     buffers_.clear();
 }
