@@ -136,6 +136,9 @@ to `/dev/binderfs` (`-b <dir>:/dev/binderfs`); it holds the `binder`,
   with `write_consumed` set, and libbinder's `talkWithDriver` retries.
 - Sender pid/euid come in-band from tawcroot's identity and `--init` pid
   emulation.
+- Fds in an array (`BINDER_TYPE_FDA`, every HIDL handle) belong to the
+  buffer: the shim closes them on `BC_FREE_BUFFER`. binderd marks such
+  buffers with a small head in front (`struct bw_buffer_head`).
 - binderd follows `drivers/android/binder.c`: node/ref refcounting with
   BR_INCREFS/ACQUIRE/RELEASE/DECREFS, deferred TRANSACTION_COMPLETE for sync
   calls, nested-call routing through transaction stacks, per-node oneway

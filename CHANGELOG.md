@@ -11,6 +11,7 @@
 - Misafirin durum çubuğu, telefonun yuvarlak köşelerinin altında kalmıyor; saat ve pil kamera deliğinin ortasıyla aynı hizada.
 - Misafir, telefon ekranının hâlâ okuduğu tampona çizemiyor: ekrana GPU'da alınan kendi kopyamız veriliyor.
 - Misafirin ekran birleştiricisi, uygulamalara tamponların ne zaman boşaldığını doğru bildiriyor. Bu bilgi kayboluyordu ve uygulamalar, ekranın hâlâ okuduğu görüntünün üzerine çizebiliyordu.
+- HIDL ile gönderilen dosyalar, çağrı bitince alıcıda kapanıyor. Ekran hizmeti her karede birkaç dosyayı açık bırakıyordu; Galaxy S22'de 12.000'den fazlası birikmişti (sınır 32.768).
 - GPU köprüsü, onu bekleyen çizim iş parçacıklarından düşük öncelikte çalışmıyor: Galaxy S22'de Ayarlar'da kaydırma yaklaşık %6 daha akıcı (120 Hz).
 - Misafir ile GPU köprüsü birbirini soket mesajıyla değil, ortak bellek üzerinden uyandırıyor. Galaxy S22'de geçişler 70–78 FPS'ten 77–93 FPS'e, Ayarlar'da kaydırma 103–107'den 112–115 FPS'e çıktı (120 Hz) ve işlemci kullanımı azaldı.
 - Kare hızı listesi yalnızca telefon ekranının gösterebildiği hızları sunuyor. Galaxy S22'de 90 Hz seçilince ekran 60 Hz'te çalışıyordu.

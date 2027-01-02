@@ -490,11 +490,21 @@ static void fill_header(struct bw_request *rq, struct binder_slot *s, uint32_t k
  * back replace the sent ones at SCRATCH_FDS. Returns 0 or -errno for
  * transport failures. A pending guest signal turns a blocked wait into
  * BW_CANCEL. */
-static long round_trip(struct thread_slot *t, int nsend, int *nfds, ucontext_t *uc)
+static void close_passed_fd(int fd)
+{
+	if (fd < 0 || tawcroot_fd_is_reserved(fd)) return;
+	tawcroot_binder_close(fd);
+	tawc_close(fd);
+}
+
+/* `done`: fds to close once the request, which may pass them on, is sent */
+static long round_trip(struct thread_slot *t, int nsend, const int *done, int ndone,
+		       int *nfds, ucontext_t *uc)
 {
 	int *fds = (int *)(t->stage + SCRATCH_FDS);
 	struct bw_msg m = { .magic = BW_MAGIC, .type = BW_GO, .nfds = (uint32_t)nsend };
 	long rv = send_msg(t->sock, &m, (const int *)(t->stage + SCRATCH_FDS), nsend);
+	for (int i = 0; i < ndone; i++) close_passed_fd(done[i]);
 	if (rv) return rv;
 	int cancelled = 0;
 	for (;;) {
@@ -624,6 +634,52 @@ bad:
 	memcpy(stage + at, &sec, sizeof sec);
 }
 
+/* The fds in the fd arrays of a buffer the guest is about to free. The
+ * kernel closes those in BC_FREE_BUFFER; HIDL clones the handles it keeps.
+ * Returns the new length of `done`; what does not fit is closed at once. */
+static int collect_passed_fds(const struct binder_slot *s, uint64_t addr, int *done, int n, int max)
+{
+	struct bw_buffer_head head;
+	if (addr < s->map_base + sizeof head || addr - s->map_base >= s->map_size) return n;
+	const uint64_t off = addr - s->map_base;
+	memcpy(&head, s->alias + off - sizeof head, sizeof head);
+	if (!head.offsets_size) return n;
+	/* Only once: the guest may free the same address again */
+	memset(s->alias + off - sizeof head, 0, sizeof head);
+	const uint64_t room = s->map_size - off;
+	if (head.data_size > room || head.offsets_size > room ||
+	    BW_ALIGN8((uint64_t)head.data_size) + head.offsets_size > room)
+		return n;
+	const uint8_t *data = s->alias + off;
+	const uint8_t *offsets = data + BW_ALIGN8(head.data_size);
+	const uint64_t count = head.offsets_size / 8;
+	for (uint64_t i = 0; i < count; i++) {
+		struct binder_fd_array_object fa;
+		struct binder_buffer_object bo;
+		uint64_t at, parent;
+		memcpy(&at, offsets + i * 8, 8);
+		if (at > head.data_size || head.data_size - at < sizeof fa) continue;
+		memcpy(&fa, data + at, sizeof fa);
+		if (fa.hdr.type != BINDER_TYPE_FDA || fa.parent >= i) continue;
+		memcpy(&parent, offsets + fa.parent * 8, 8);
+		if (parent > head.data_size || head.data_size - parent < sizeof bo) continue;
+		memcpy(&bo, data + parent, sizeof bo);
+		if (bo.hdr.type != BINDER_TYPE_PTR || fa.parent_offset > bo.length ||
+		    (bo.length - fa.parent_offset) / 4 < fa.num_fds ||
+		    bo.buffer < s->map_base || bo.buffer - s->map_base > s->map_size ||
+		    bo.length > s->map_size - (bo.buffer - s->map_base))
+			continue;
+		const uint8_t *fds = s->alias + (bo.buffer - s->map_base) + fa.parent_offset;
+		for (uint64_t k = 0; k < fa.num_fds; k++) {
+			int fd;
+			memcpy(&fd, fds + k * 4, 4);
+			if (n < max) done[n++] = fd;
+			else close_passed_fd(fd);
+		}
+	}
+	return n;
+}
+
 static long write_read(struct binder_slot *s, struct thread_slot *t, long arg, ucontext_t *uc)
 {
 	struct binder_write_read bwr;
@@ -642,6 +698,7 @@ static long write_read(struct binder_slot *s, struct thread_slot *t, long arg, u
 
 	/* Stage each transaction's payload after the BC bytes. */
 	int nsend = 0;
+	int done[BW_MAX_FDS], ndone = 0;
 	const uint8_t *bc = stage + sizeof *rq;
 	for (uint64_t at = 0; rq->write_size - at >= 4;) {
 		uint32_t cmd;
@@ -654,6 +711,10 @@ static long write_read(struct binder_slot *s, struct thread_slot *t, long arg, u
 			memcpy(&tsg, bc + at + 4, len < sizeof tsg ? len : sizeof tsg);
 			uint64_t sg_limit = (cmd == BC_TRANSACTION_SG || cmd == BC_REPLY_SG) ? tsg.buffers_size : 0;
 			stage_transaction(stage, &pos, &tsg.transaction_data, sg_limit, &nsend);
+		} else if (cmd == BC_FREE_BUFFER) {
+			uint64_t addr;
+			memcpy(&addr, bc + at + 4, 8);
+			ndone = collect_passed_fds(s, addr, done, ndone, BW_MAX_FDS);
 		}
 		at += 4 + len;
 	}
@@ -661,7 +722,7 @@ static long write_read(struct binder_slot *s, struct thread_slot *t, long arg, u
 
 	drain_poll(s);
 	int nfds = 0;
-	long rv = round_trip(t, nsend, &nfds, uc);
+	long rv = round_trip(t, nsend, done, ndone, &nfds, uc);
 	if (rv) return rv;
 	const int *fds = (const int *)(stage + SCRATCH_FDS);
 
@@ -696,7 +757,7 @@ static long plain_ioctl(struct binder_slot *s, struct thread_slot *t, unsigned i
 		return TAWC_EFAULT;
 	rq->total = sizeof *rq;
 	int nfds = 0;
-	long rv = round_trip(t, 0, &nfds, 0);
+	long rv = round_trip(t, 0, 0, 0, &nfds, 0);
 	for (int i = 0; i < nfds; i++) tawc_close(((int *)(t->stage + SCRATCH_FDS))[i]);
 	if (rv) return rv;
 	const struct bw_response *r = (const struct bw_response *)(t->stage + BW_STAGE_REQ);

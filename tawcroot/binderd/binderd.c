@@ -522,19 +522,21 @@ static struct buffer *alloc_buffer(struct proc *p, uint64_t size)
 {
 	if (!p->map_size) return NULL;
 	size = size < 8 ? 8 : BW_ALIGN8(size);
+	uint64_t need = size + sizeof(struct bw_buffer_head);
 	uint64_t at = 0;
 	struct list *before = &p->buffers;
 	for (struct list *e = p->buffers.next; e != &p->buffers; e = e->next) {
 		struct buffer *b = container_of(e, struct buffer, entry);
-		if (b->off - at >= size) { before = e; goto found; }
+		if (b->off - sizeof(struct bw_buffer_head) - at >= need) { before = e; goto found; }
 		at = b->off + b->size;
 	}
-	if (p->map_size < at || p->map_size - at < size) return NULL;
+	if (p->map_size < at || p->map_size - at < need) return NULL;
 	before = &p->buffers;
 found:;
 	struct buffer *b = xcalloc(1, sizeof *b);
-	b->off = at;
+	b->off = at + sizeof(struct bw_buffer_head);
 	b->size = size;
+	memset(p->buf + at, 0, sizeof(struct bw_buffer_head));
 	/* Insert before `before` (the list head means append). */
 	b->entry.next = before;
 	b->entry.prev = before->prev;
@@ -774,6 +776,8 @@ static uint32_t translate(struct thread *sender, struct proc *tp, struct txn *t,
 				t->fd_off[t->nfds++] = slots[fa.parent].off + fa.parent_offset + k * 4;
 			}
 			if (err) break;
+			struct bw_buffer_head head = { (uint32_t)b->data_size, (uint32_t)b->offsets_size };
+			memcpy(dst - sizeof head, &head, sizeof head);
 		} else if (type == BINDER_TYPE_PTR) {
 			struct binder_buffer_object bo;
 			memcpy(&bo, obj, sizeof bo);

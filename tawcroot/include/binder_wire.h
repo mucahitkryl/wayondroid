@@ -32,6 +32,14 @@
 /* The receive buffer the guest mmaps. The kernel caps it at 4 MiB too. */
 #define BW_BUFFER_SIZE (4u << 20)
 
+/* Precedes every buffer in there. Filled in only if the buffer has fd
+ * arrays (BINDER_TYPE_FDA), else zero: the receiver's shim closes their
+ * fds on BC_FREE_BUFFER, as the kernel does. Fds passed one by one
+ * (BINDER_TYPE_FD) are the receiver's to close. */
+struct bw_buffer_head {
+	uint32_t data_size, offsets_size;
+};
+
 /* Staging memfd per thread connection: request area, then response. */
 #define BW_STAGE_REQ   (2u << 20)
 #define BW_STAGE_RESP  (256u << 10)
