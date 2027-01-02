@@ -195,11 +195,11 @@ GPU. Built by `scripts/gpu/build-gpu.sh` (staged in jniLibs).
   fences, made new ones every frame and cleaned up hundreds when a window
   closed. The wait is a `poll()` now. An imported payload is reset without
   the host, and buffers ANGLE makes only to ask for their memory
-  requirements are kept and reused. Frame rates on a Galaxy S22 did not
-  change measurably. Before a submit the guest still does not wait for
+  requirements are kept and reused. On a Galaxy S22 the first transitions
+  miss fewer refreshes (28-32% to 22-24%); scrolling is unchanged. Before a submit the guest still does not wait for
   another process' sync_file, as before the patch: waiting on the CPU
   lowered scrolling from 109-117 to 99-100 fps. The host should wait on the
-  GPU instead. This last version has not been built or run yet.
+  GPU instead.
 
 - **Older drivers** (Vulkan 1.1, e.g. the Galaxy S22's Adreno 730): the host
   backend submits through `vkQueueSubmit` when there is no `vkQueueSubmit2`

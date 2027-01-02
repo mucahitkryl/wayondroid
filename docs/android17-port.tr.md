@@ -65,15 +65,20 @@ Köprü trafiği sayıldı: uygulamanın her karesine 25–34 uyandırma mesajı
 | Kaydırırken misafirin işlemci kullanımı (çekirdek) | 3,8 | 3,3–3,5 |
 | Ana ekranda sayfa kaydırma, FPS | 80–94 | 94–99 (bir tur 76) |
 
-Geçişler hâlâ tam akıcı değil. Uygulama her karede yaklaşık 8 kez sunucunun yanıtını bekliyordu (286 karede 2310 yanıt). Mesa yaması 07 bunları azaltmak için yazıldı; yeni yanıt sayısı henüz ölçülmedi. 120 Hz'te kare hızına etkisi, tur başına iki ölçüm:
+Geçişler hâlâ tam akıcı değil. Uygulama her karede yaklaşık 8 kez sunucunun yanıtını bekliyordu (286 karede 2310 yanıt). Mesa yaması 07 bunları azaltmak için yazıldı; yeni yanıt sayısı henüz ölçülmedi. 120 Hz'te, tur başına iki ölçüm:
 
-| FPS | Eski sürücü (iki tur) | Yama, ilk hali (bir tur) | Yama, gönderimde beklemeden (serin telefonda bir tur) |
-|---|---|---|---|
-| Geçişler | 81–89 | 74–80 | 79–89 |
-| Ana ekranda sayfa kaydırma | 94–102 | 96–98 | 98–102 |
-| Ayarlar'da kaydırma | 109–117 | 99–100 | 116–117 |
+| | Eski sürücü (4 tur) | Yama 07 (3 tur) |
+|---|---|---|
+| Geçişler, FPS | 81–92 | 83–93 |
+| Geçişlerde kaçan tazeleme, turun ilk ölçümü | %28–32 | %22–24 |
+| Geçişlerde kaçan tazeleme, ikinci ölçümü | %21–25 | %21 |
+| Ana ekranda sayfa kaydırma, FPS | 92–102 | 98–100 (bir ölçüm 63) |
+| Ayarlar'da kaydırma, FPS | 109–117 | 110–116 |
+| Kaydırırken misafirin işlemci kullanımı (çekirdek) | 3,3–3,8 | 3,1–3,3 |
 
-İlk hali kaydırmayı yavaşlattı: düzelen bekleme, her gönderimden önce başka sürecin GPU işini işlemcide bekletiyordu. Üçüncü sütun, bekleme süreleri derlenmiş kitaplıkta sıfırlanarak ölçüldü; telefon ısındığında alınan ilk turu (geçişler 48–72, ana ekran 66–98, kaydırma 112–115) tabloya alınmadı. Yani yama ölçülebilir bir hız kazandırmıyor. Kazancı başka yerde: açılıştan sonraki ilk kaydırmalarda GPU köprüsünün açık "çizim bitti" dosyaları eski sürücüyle 160'tan 444'e çıktı, yamanın ilk haliyle 12'de kaldı. Yama bu beklemeyi yapmayacak şekilde düzeltildi, ama bu son hali henüz derlenip denenmedi. Sıradaki aday, beklemeyi sunucuda GPU'ya bırakmak.
+Kazanç küçük: her turun ilk geçişlerinde daha az kare kaçıyor, kaydırma hızı aynı. 63 FPS'lik tek ölçüm açılıştan hemen sonraydı; sonraki iki turda tekrarlanmadı, nedeni bilinmiyor. GPU köprüsünün açık "çizim bitti" dosyaları ise artık birikmiyor: birkaç kaydırmada eski sürücüyle 160'tan 444'e çıkarken yamayla 11–13'te kalıyor.
+
+Yamanın ilk hali kaydırmayı 99–100 FPS'e düşürdü: düzelen bekleme, her gönderimden önce başka sürecin GPU işini işlemcide bekletiyordu. Son hali bu beklemeyi yapmıyor (eski sürücü de bir hata yüzünden yapmıyordu). Sıradaki aday, beklemeyi sunucuda GPU'ya bırakmak.
 
 Misafirin GPU sürücüsü "çizim bitti" işaretlerini eventfd olarak veriyor. Çekirdek bunları birleştiremediği için (`SYNC_IOC_MERGE`) SurfaceFlinger'ın tampon bırakma işaretleri kayboluyordu; motor artık birleştirmeyi kendisi yapıyor (`tawcroot/src/syscalls_fd.c`). Bu, kaydırırken görülen kararmayı tek başına gidermedi. Telefon tarafında da tamponlar ekran bırakmadan geri veriliyordu (bir ölçümde 1100 karenin 262'sinde, ortalama 3,1 ms, en çok 11,6 ms erken); artık bırakma işareti bekleniyor. Bu da yetmedi: misafirin ekran sürücüsü (Waydroid hwcomposer) bırakma işaretini hiç dinlemiyor ve tamponu iki kare sonra yeniden kullanıyor. Yaklaşık 1200 karenin 12'sinde telefon ekranı bırakmadan üzerine yazıldığı ölçüldü. Artık ekrana GPU'da alınan kendi kopyamız veriliyor (`display/frame_copier.cpp`); aynı ölçümde üzerine yazılan kare 0, kopya ortalama 0,7 ms. Ekran kaydı kararmayı göstermediği için sonuç ancak gözle doğrulanabilir.
 
