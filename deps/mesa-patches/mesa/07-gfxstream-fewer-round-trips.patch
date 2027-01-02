@@ -8,9 +8,12 @@ replies per frame, and most of them were avoidable.
   eventfd. The host hands out sync_files, where read() always fails, so no
   imported fence ever looked signalled. ANGLE polls its present fences to
   reuse them: it made a new fence and semaphore for every frame, and on
-  leaving the window reset and destroyed hundreds at once. Waits on
-  imported semaphores before a submit did not wait at all. poll() works
+  leaving the window reset and destroyed hundreds at once. poll() works
   for both kinds of descriptor and honours the timeout.
+- That failing read() also skipped the CPU wait for an imported sync_file
+  before a submit, and a working one costs Settings 12 of 112 fps. Skip it
+  on purpose until the host can wait on the GPU. Eventfds are waited for,
+  as before.
 - vkWaitForFences passed microseconds as milliseconds and ignored the
   result.
 - vkResetFences drops an imported payload without asking the host, unless
@@ -145,7 +148,31 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h b/src/gfxstream/gu
 diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
 --- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
 +++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
-@@ -2320,7 +2320,22 @@
+@@ -25,8 +25,10 @@
+ #include "vk_format_info.h"
+ #include <vndk/hardware_buffer.h>
+ #endif
++#include <linux/sync_file.h>
+ #include <stdlib.h>
+ #include <stdint.h>
++#include <sys/ioctl.h>
+ 
+ #include <algorithm>
+ #include <chrono>
+@@ -824,6 +826,12 @@
+ 
+     osHandle = exec.handle.osHandle;
+     return VK_SUCCESS;
++}
++
++// A fence of the host's GPU driver, as opposed to an eventfd from kumquat
++static bool isSyncFile(int fd) {
++    struct sync_file_info info = {};
++    return ioctl(fd, SYNC_IOC_FILE_INFO, &info) == 0;
+ }
+ 
+ VkResult createFence(VkDevice device, uint64_t hostFenceHandle, int64_t& osHandle) {
+@@ -2320,7 +2328,22 @@
  
  void ResourceTracker::on_vkDestroyDevice_pre(void* context, VkDevice device,
                                               const VkAllocationCallbacks*) {
@@ -169,7 +196,7 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/
      std::lock_guard<std::recursive_mutex> lock(mLock);
  
      auto it = info_VkDevice.find(device);
-@@ -4766,6 +4781,12 @@
+@@ -4766,6 +4789,12 @@
  
      if (input_result != VK_SUCCESS) return input_result;
  
@@ -182,7 +209,7 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/
  #if defined(VK_USE_PLATFORM_ANDROID_KHR) || DETECT_OS_LINUX
      if (exportSyncFd) {
          if (!mFeatureInfo.hasVirtioGpuNativeSync) {
-@@ -4801,33 +4822,44 @@
+@@ -4801,33 +4830,44 @@
  VkResult ResourceTracker::on_vkResetFences(void* context, VkResult, VkDevice device,
                                             uint32_t fenceCount, const VkFence* pFences) {
      VkEncoder* enc = (VkEncoder*)context;
@@ -253,7 +280,7 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/
  }
  
  VkResult ResourceTracker::on_vkImportFenceFdKHR(void* context, VkResult, VkDevice device,
-@@ -4861,13 +4893,14 @@
+@@ -4861,13 +4901,14 @@
  
      auto& info = it->second;
  
@@ -271,7 +298,7 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/
  
      if (pImportFenceFdInfo->fd < 0) {
          MESA_TRACE_SCOPE("%s: import -1, set to -1 and exit\n", __func__);
-@@ -5039,17 +5072,18 @@
+@@ -5039,17 +5080,18 @@
          MESA_TRACE_SCOPE("Waiting on sync fd: %d", fd);
  
          std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
@@ -297,7 +324,7 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/
          MESA_TRACE_SCOPE("Done waiting on sync fd: %d", fd);
  
  #if GFXSTREAM_SYNC_DEBUG
-@@ -5650,6 +5684,22 @@
+@@ -5650,6 +5692,22 @@
      }
  #endif  // VK_USE_PLATFORM_FUCHSIA
  
@@ -320,7 +347,7 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/
      VkResult res;
      VkMemoryRequirements memReqs;
  
-@@ -5682,6 +5732,8 @@
+@@ -5682,6 +5740,8 @@
  
      auto& info = it->second;
  
@@ -329,7 +356,7 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/
      info.createInfo = localCreateInfo;
      info.createInfo.pNext = nullptr;
  
-@@ -5704,8 +5756,45 @@
+@@ -5704,8 +5764,45 @@
      return res;
  }
  
@@ -375,14 +402,25 @@ diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/
      VkEncoder* enc = (VkEncoder*)context;
      enc->vkDestroyBuffer(device, buffer, pAllocator, true /* do lock */);
  }
-@@ -6418,6 +6507,10 @@
-         // Finally, prune the wait/signal semaphores accordingly!
+@@ -6419,6 +6516,10 @@
          pruneWaitSemaphores(waitSemsToRemove, prunedSubmitInfos[i], currTssi, prunedWaitSemaphoreLists[i], prunedWaitDstStageMaskFlagLists[i], prunedTssis[i], prunedWaitSemaphoreValueLists[i]);
          pruneSignalSemaphores(signalSemsToRemove, prunedSubmitInfos[i], currTssi, prunedSignalSemaphoreLists[i], prunedTssis[i], prunedSignalSemaphoreValueLists[i]);
-+    }
+     }
 +    if (fence != VK_NULL_HANDLE) {
 +        auto it = info_VkFence.find(fence);
 +        if (it != info_VkFence.end()) it->second.hostUsed = true;
-     }
++    }
      lock.unlock();
  
+     // Schedule waits on the OS external objects and
+@@ -6446,7 +6547,9 @@
+     for (auto fd : preSignalSyncFds) {
+         // https://registry.khronos.org/vulkan/specs/1.3-extensions/man/html/VkImportSemaphoreFdInfoKHR.html
+         // fd == -1 is treated as already signaled
+-        if (fd != -1) {
++        // TODO: let the host's queue wait for a sync_file. Waiting for it
++        // here stalls the app until another process' GPU work is done.
++        if (fd != -1 && !isSyncFile(fd)) {
+             mSyncHelper->wait(fd, 3000);
+ #if GFXSTREAM_SYNC_DEBUG
+             mSyncHelper->debugPrint(fd);
