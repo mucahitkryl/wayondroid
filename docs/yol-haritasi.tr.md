@@ -49,6 +49,8 @@ Durum, kaynak koda ve kayıtlı cihaz testlerine göre yazıldı. Bir aşama, ka
 
 **6. Donanım.** Mikrofon, kamera, konum, sensörler, titreşim, pil, parlaklık, el feneri, Bluetooth, NFC, USB ve kullanıcı onaylı biyometri. Misafirdeki parlaklık, el feneri ve ses seviyesi ayarları telefonun gerçek donanımını kontrol etmeli. Telefonun ses tuşları misafirin sesini zaten kontrol ediyor.
 
+Kamera için ön inceleme: Galaxy S22 normal uygulamalara arka kamerayı 0,6–10x yakınlaştırma, RAW, elle ayar, optik sabitleme ve yüksek hızlı video ile sunuyor; üretici uzantıları (CameraX Extensions) da açık görünüyor. Plan: (a) telefonun kendi kamera uygulamasını misafirden açıp çekilen dosyayı misafire vermek, (b) telefonun bildirdiği özellikleri misafire Camera2 olarak aktarmak, (c) gece ve portre gibi uzantıları eklemek. Hangi uzantıların kullanılabildiği henüz denenmedi.
+
 **7. Veri ve güncelleme.** Yedekleme, anlık görüntü (bugün yalnızca eski root motorunda var), ortam dışa ve içe aktarma, duraklatılabilir imaj indirme. A/B benzeri imaj yuvaları, tam ve artımlı imzalı güncellemeler, kararlı, beta ve deneysel kanallar, ana sürüm geçişinde veri koruma.
 
 **8. Optimizasyon ve güvenlik.** Misafir uygulamaları bugün aynı ana uygulama UID'si altında çalışıyor, bu yüzden çekirdek birbirlerinden ayırmıyor. Hassas donanım köprüleri ve sürüm duyurusu bu sorun çözülmeden yapılmamalı. Ayrıca performans profilleri, 90/120 Hz, güvenli mod, performans paneli, Mali ve diğer GPU'lar. Telefon ısı uyarısı verdiğinde (`PowerManager` ısı durumu) misafirin kare hızı ve arka plan yükü azaltılır: S22'de "ciddi" durumda yazılımsal grafik yaklaşık 13 FPS'ten 4-5 FPS'e düştü.
