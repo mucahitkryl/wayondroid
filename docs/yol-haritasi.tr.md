@@ -27,7 +27,7 @@ Durum, kaynak koda ve kayıtlı cihaz testlerine göre yazıldı. Bir aşama, ka
 | 7. Veri ve güncelleme | Başlamadı | İmzalı güncelleme veriyi koruyor, başarısız olursa geri dönüyor |
 | 8. Optimizasyon ve güvenlik | GPU kısmı sürüyor | Ölçülmüş performans, pil ve ısı; misafir uygulamaları birbirinin verisine erişemiyor |
 | 9. Dağıtım | Başlamadı | İmzalı APK, uyumluluk tablosu ve sürüm notları GitHub Releases'ta |
-| 10. Root'lu cihazlar | İleride | Root'suz sürüm oturduktan sonra, root'un sağladığı ek olanaklar için ayrı ve isteğe bağlı bir yöntem |
+| 10. Root'lu cihazlar | İleride | Root'suz sürüm oturduktan sonra, root'un sağladığı ek olanaklar için ayrı ve isteğe bağlı bir yöntem. Ön adım: bilgisayarda Linux üzerinde Waydroid ile çekirdek Binder'ını kendi Binder hizmetimizle aynı makinede karşılaştırmak. Galaxy S22'de bootloader kilidi açılamadığı için telefonda root denemesi başka bir cihaz gerektirir |
 
 ## Aşama 2'de kalanlar
 
@@ -39,7 +39,7 @@ Durum, kaynak koda ve kayıtlı cihaz testlerine göre yazıldı. Bir aşama, ka
 - [x] Ana sisteme geçip dönme ve ekranı 20 saniye kilitleyip açma.
 - [x] Ses çıkışı. Akış ara sıra yaklaşık 0,3 saniye kesiliyordu, düzeltildi.
 - [ ] Uzun süre kapalı ekranda arka planda çalışma.
-- [ ] Uzun süreli kullanım: bellek, sıcaklık ve pil ölçümü.
+- [ ] Uzun süreli kullanım: bellek ve sıcaklık bir saatlik testte ölçüldü ([sonuçlar](android17-port.tr.md)), pil ölçümü kaldı.
 
 ## Sonraki aşamaların kapsamı
 
