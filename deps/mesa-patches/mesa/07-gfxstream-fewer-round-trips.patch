@@ -1,0 +1,388 @@
+From: wayondroid
+Origin: own
+
+Ask the host less often. Scrolling on a Galaxy S22 waited for about eight
+replies per frame, and most of them were avoidable.
+
+- Kumquat's SyncHelper::wait() read() the descriptor, which fits an
+  eventfd. The host hands out sync_files, where read() always fails, so no
+  imported fence ever looked signalled. ANGLE polls its present fences to
+  reuse them: it made a new fence and semaphore for every frame, and on
+  leaving the window reset and destroyed hundreds at once. Waits on
+  imported semaphores before a submit did not wait at all. poll() works
+  for both kinds of descriptor and honours the timeout.
+- vkWaitForFences passed microseconds as milliseconds and ignored the
+  result.
+- vkResetFences drops an imported payload without asking the host, unless
+  the host's fence was used as well. Importing closes the previous
+  descriptor; both were done only for goldfish.
+- ANGLE creates a buffer, reads its memory requirements and destroys it,
+  about three times per frame with the same parameters. Keep a few buffers
+  that were never bound and hand them out again.
+
+diff --git a/src/gfxstream/codegen/scripts/cereal/functable.py b/src/gfxstream/codegen/scripts/cereal/functable.py
+--- a/src/gfxstream/codegen/scripts/cereal/functable.py
++++ b/src/gfxstream/codegen/scripts/cereal/functable.py
+@@ -22,6 +22,8 @@
+     "vkBindImageMemory2",
+     "vkCreateBuffer",
+     "vkDestroyBuffer",
++    "vkBindBufferMemory",
++    "vkBindBufferMemory2",
+     "vkGetBufferMemoryRequirements",
+     "vkGetBufferMemoryRequirements2",
+     "vkCreateSemaphore",
+diff --git a/src/gfxstream/guest/platform/kumquat/VirtGpuKumquatSync.cpp b/src/gfxstream/guest/platform/kumquat/VirtGpuKumquatSync.cpp
+--- a/src/gfxstream/guest/platform/kumquat/VirtGpuKumquatSync.cpp
++++ b/src/gfxstream/guest/platform/kumquat/VirtGpuKumquatSync.cpp
+@@ -5,6 +5,9 @@
+ 
+ #include "VirtGpuKumquatSync.h"
+ 
++#include <errno.h>
++#include <poll.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ namespace gfxstream {
+@@ -12,24 +15,33 @@
+ VirtGpuKumquatSyncHelper::VirtGpuKumquatSyncHelper() {}
+ 
+ int VirtGpuKumquatSyncHelper::wait(int syncFd, int timeoutMilliseconds) {
+-    (void)timeoutMilliseconds;
+-    // So far, syncfds are EventFd in the Kumquat layer. This may change
+-    uint64_t count = 1;
+-    ssize_t bytes_read = read(syncFd, &count, sizeof(count));
+-
+-    if (bytes_read < 0) {
+-        return bytes_read;
++    // The host hands out sync_files or eventfds. Both are readable once
++    // signalled, and poll() does not consume the eventfd's count.
++    const auto nowMs = [] {
++        struct timespec t;
++        clock_gettime(CLOCK_MONOTONIC, &t);
++        return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++    };
++    const int64_t deadline = nowMs() + timeoutMilliseconds;
++    struct pollfd p = {.fd = syncFd, .events = POLLIN};
++    int left = timeoutMilliseconds;
++    for (;;) {
++        const int ret = poll(&p, 1, left);
++        if (ret > 0) {
++            if (p.revents & POLLIN) return 0;
++            errno = EINVAL;
++            return -1;
++        }
++        if (ret == 0) {
++            errno = ETIME;
++            return -1;
++        }
++        if (errno != EINTR && errno != EAGAIN) return -1;
++        if (timeoutMilliseconds >= 0) {
++            const int64_t rest = deadline - nowMs();
++            left = rest > 0 ? (int)rest : 0;
++        }
+     }
+-
+-    // A successful read decrements the eventfd's counter to zero.  In
+-    // case the eventfd is waited on again, or a dup is waited on, we
+-    // have to write to the eventfd for the next read.
+-    ssize_t bytes_written = write(syncFd, &count, sizeof(count));
+-    if (bytes_written < 0) {
+-        return bytes_written;
+-    }
+-
+-    return 0;
+ }
+ 
+ int VirtGpuKumquatSyncHelper::dup(int syncFd) { return ::dup(syncFd); }
+diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h b/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
+--- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
++++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
+@@ -217,6 +217,13 @@
+     VkResult on_vkCreateBuffer(void* context, VkResult input_result, VkDevice device,
+                                const VkBufferCreateInfo* pCreateInfo,
+                                const VkAllocationCallbacks* pAllocator, VkBuffer* pBuffer);
++    VkResult on_vkBindBufferMemory(void* context, VkResult input_result, VkDevice device,
++                                   VkBuffer buffer, VkDeviceMemory memory,
++                                   VkDeviceSize memoryOffset);
++    VkResult on_vkBindBufferMemory2(void* context, VkResult input_result, VkDevice device,
++                                    uint32_t bindInfoCount,
++                                    const VkBindBufferMemoryInfo* pBindInfos);
++
+     void on_vkDestroyBuffer(void* context, VkDevice device, VkBuffer buffer,
+                             const VkAllocationCallbacks* pAllocator);
+ 
+@@ -783,6 +790,8 @@
+         VkDeviceSize currentBackingSize = 0;
+         bool baseRequirementsKnown = false;
+         VkMemoryRequirements baseRequirements;
++        // Created without extension structs, and never bound to memory
++        bool reusable = false;
+ #ifdef VK_USE_PLATFORM_FUCHSIA
+         bool isSysmemBackedMemory = false;
+ #endif
+@@ -821,6 +830,8 @@
+         // Note: -1 means already signaled.
+         std::optional<int> syncFd;
+ #endif
++        // The host's fence may be signalled, now or later
++        bool hostUsed = false;
+     };
+ 
+     struct VkDescriptorPool_Info {
+@@ -918,6 +929,10 @@
+     fidl::WireSyncClient<fuchsia_sysmem::Allocator> mSysmemAllocator;
+ #endif
+ 
++    // Destroyed by the app, but never bound: see on_vkDestroyBuffer
++    static constexpr size_t kMaxUnboundBuffers = 16;
++    std::vector<VkBuffer> mUnboundBuffers;
++
+ #define HANDLE_REGISTER_DECLARATION(type) std::unordered_map<type, type##_Info> info_##type;
+ 
+     GOLDFISH_VK_LIST_HANDLE_TYPES(HANDLE_REGISTER_DECLARATION)
+diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
+--- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
++++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
+@@ -2320,7 +2320,22 @@
+ 
+ void ResourceTracker::on_vkDestroyDevice_pre(void* context, VkDevice device,
+                                              const VkAllocationCallbacks*) {
+-    (void)context;
++    std::vector<VkBuffer> unboundBuffers;
++    {
++        std::lock_guard<std::recursive_mutex> lock(mLock);
++        for (auto itr = mUnboundBuffers.begin(); itr != mUnboundBuffers.end();) {
++            if (info_VkBuffer[*itr].device == device) {
++                unboundBuffers.push_back(*itr);
++                itr = mUnboundBuffers.erase(itr);
++            } else {
++                itr++;
++            }
++        }
++    }
++    for (VkBuffer buffer : unboundBuffers) {
++        ((VkEncoder*)context)->vkDestroyBuffer(device, buffer, nullptr, true /* do lock */);
++    }
++
+     std::lock_guard<std::recursive_mutex> lock(mLock);
+ 
+     auto it = info_VkDevice.find(device);
+@@ -4766,6 +4781,12 @@
+ 
+     if (input_result != VK_SUCCESS) return input_result;
+ 
++    if (pCreateInfo->flags & VK_FENCE_CREATE_SIGNALED_BIT) {
++        std::lock_guard<std::recursive_mutex> lock(mLock);
++        auto it = info_VkFence.find(*pFence);
++        if (it != info_VkFence.end()) it->second.hostUsed = true;
++    }
++
+ #if defined(VK_USE_PLATFORM_ANDROID_KHR) || DETECT_OS_LINUX
+     if (exportSyncFd) {
+         if (!mFeatureInfo.hasVirtioGpuNativeSync) {
+@@ -4801,33 +4822,44 @@
+ VkResult ResourceTracker::on_vkResetFences(void* context, VkResult, VkDevice device,
+                                            uint32_t fenceCount, const VkFence* pFences) {
+     VkEncoder* enc = (VkEncoder*)context;
+-    VkResult res = enc->vkResetFences(device, fenceCount, pFences, true /* do lock */);
+-
+-    if (res != VK_SUCCESS) return res;
+-
+-    if (!fenceCount) return res;
+-
+-    // Permanence: temporary
+-    // on fence reset, close the fence fd
+-    // and act like we need to GetFenceFdKHR/ImportFenceFdKHR again
+-    std::lock_guard<std::recursive_mutex> lock(mLock);
+-    for (uint32_t i = 0; i < fenceCount; ++i) {
+-        VkFence fence = pFences[i];
+-        auto it = info_VkFence.find(fence);
+-        auto& info = it->second;
+-        if (!info.external) continue;
+-
++    std::vector<VkFence> hostFences;
++
++    {
++        // Permanence: temporary
++        // on fence reset, close the fence fd
++        // and act like we need to GetFenceFdKHR/ImportFenceFdKHR again
++        std::lock_guard<std::recursive_mutex> lock(mLock);
++        for (uint32_t i = 0; i < fenceCount; ++i) {
++            VkFence fence = pFences[i];
++            auto it = info_VkFence.find(fence);
++            if (it == info_VkFence.end()) {
++                hostFences.push_back(fence);
++                continue;
++            }
++            auto& info = it->second;
++            bool imported = false;
++
++#if defined(VK_USE_PLATFORM_ANDROID_KHR) || DETECT_OS_LINUX
++            imported = info.syncFd.has_value();
++            if (info.syncFd.value_or(-1) >= 0) {
++                MESA_TRACE_SCOPE("%s: resetting fence. make fd -1\n", __func__);
+ #if GFXSTREAM_ENABLE_GUEST_GOLDFISH
+-        if (info.syncFd && *info.syncFd >= 0) {
+-            MESA_TRACE_SCOPE("%s: resetting fence. make fd -1\n", __func__);
+-            goldfish_sync_signal(*info.syncFd);
+-            mSyncHelper->close(*info.syncFd);
+-        }
+-        info.syncFd.reset();
+-#endif
+-    }
+-
+-    return res;
++                if (info.external) goldfish_sync_signal(*info.syncFd);
++#endif
++                mSyncHelper->close(*info.syncFd);
++            }
++            info.syncFd.reset();
++#endif
++
++            // The host never saw the imported payload
++            if (!imported || info.hostUsed) hostFences.push_back(fence);
++            info.hostUsed = false;
++        }
++    }
++
++    if (hostFences.empty()) return VK_SUCCESS;
++    return enc->vkResetFences(device, static_cast<uint32_t>(hostFences.size()), hostFences.data(),
++                              true /* do lock */);
+ }
+ 
+ VkResult ResourceTracker::on_vkImportFenceFdKHR(void* context, VkResult, VkDevice device,
+@@ -4861,13 +4893,14 @@
+ 
+     auto& info = it->second;
+ 
+-#if GFXSTREAM_ENABLE_GUEST_GOLDFISH
+     if (info.syncFd && *info.syncFd >= 0) {
+         MESA_TRACE_SCOPE("%s: previous sync fd exists, close it\n", __func__);
++#if GFXSTREAM_ENABLE_GUEST_GOLDFISH
+         goldfish_sync_signal(*info.syncFd);
++#endif
+         mSyncHelper->close(*info.syncFd);
+-    }
+-#endif
++        info.syncFd.reset();
++    }
+ 
+     if (pImportFenceFdInfo->fd < 0) {
+         MESA_TRACE_SCOPE("%s: import -1, set to -1 and exit\n", __func__);
+@@ -5039,17 +5072,18 @@
+         MESA_TRACE_SCOPE("Waiting on sync fd: %d", fd);
+ 
+         std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
+-        // syncHelper works in milliseconds
+-        mSyncHelper->wait(fd, DIV_ROUND_UP(timeout, 1000));
++        // syncHelper works in milliseconds, and -1 waits forever
++        const uint64_t timeoutMs = timeout / 1000000 + (timeout % 1000000 != 0);
++        if (mSyncHelper->wait(fd, timeoutMs > INT32_MAX ? -1 : static_cast<int>(timeoutMs)) != 0 &&
++            errno == ETIME) {
++            return VK_TIMEOUT;
++        }
+         std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now();
+ 
+         uint64_t timeTaken =
+             std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count();
+-        if (timeTaken >= timeout) {
+-            return VK_TIMEOUT;
+-        }
+-
+-        timeout -= timeTaken;
++        // Signalled, so the other fences get at least a look
++        timeout -= std::min(timeTaken, timeout);
+         MESA_TRACE_SCOPE("Done waiting on sync fd: %d", fd);
+ 
+ #if GFXSTREAM_SYNC_DEBUG
+@@ -5650,6 +5684,22 @@
+     }
+ #endif  // VK_USE_PLATFORM_FUCHSIA
+ 
++    const bool reusable = !pCreateInfo->pNext && !pCreateInfo->flags &&
++                          pCreateInfo->sharingMode == VK_SHARING_MODE_EXCLUSIVE &&
++                          supportsCreateResourcesWithRequirements();
++    if (reusable) {
++        std::lock_guard<std::recursive_mutex> lock(mLock);
++        for (auto itr = mUnboundBuffers.begin(); itr != mUnboundBuffers.end(); itr++) {
++            const auto& info = info_VkBuffer[*itr];
++            if (info.device == device && info.createInfo.size == pCreateInfo->size &&
++                info.createInfo.usage == pCreateInfo->usage) {
++                *pBuffer = *itr;
++                mUnboundBuffers.erase(itr);
++                return VK_SUCCESS;
++            }
++        }
++    }
++
+     VkResult res;
+     VkMemoryRequirements memReqs;
+ 
+@@ -5682,6 +5732,8 @@
+ 
+     auto& info = it->second;
+ 
++    info.device = device;
++    info.reusable = reusable;
+     info.createInfo = localCreateInfo;
+     info.createInfo.pNext = nullptr;
+ 
+@@ -5704,8 +5756,45 @@
+     return res;
+ }
+ 
++VkResult ResourceTracker::on_vkBindBufferMemory(void* context, VkResult, VkDevice device,
++                                                VkBuffer buffer, VkDeviceMemory memory,
++                                                VkDeviceSize memoryOffset) {
++    {
++        std::lock_guard<std::recursive_mutex> lock(mLock);
++        auto it = info_VkBuffer.find(buffer);
++        if (it != info_VkBuffer.end()) it->second.reusable = false;
++    }
++    VkEncoder* enc = (VkEncoder*)context;
++    return enc->vkBindBufferMemory(device, buffer, memory, memoryOffset, true /* do lock */);
++}
++
++VkResult ResourceTracker::on_vkBindBufferMemory2(void* context, VkResult, VkDevice device,
++                                                 uint32_t bindInfoCount,
++                                                 const VkBindBufferMemoryInfo* pBindInfos) {
++    {
++        std::lock_guard<std::recursive_mutex> lock(mLock);
++        for (uint32_t i = 0; i < bindInfoCount; i++) {
++            auto it = info_VkBuffer.find(pBindInfos[i].buffer);
++            if (it != info_VkBuffer.end()) it->second.reusable = false;
++        }
++    }
++    VkEncoder* enc = (VkEncoder*)context;
++    return enc->vkBindBufferMemory2(device, bindInfoCount, pBindInfos, true /* do lock */);
++}
++
+ void ResourceTracker::on_vkDestroyBuffer(void* context, VkDevice device, VkBuffer buffer,
+                                          const VkAllocationCallbacks* pAllocator) {
++    {
++        // ANGLE creates buffers only to read their memory requirements. One
++        // that was never bound is as good as new.
++        std::lock_guard<std::recursive_mutex> lock(mLock);
++        auto it = info_VkBuffer.find(buffer);
++        if (it != info_VkBuffer.end() && it->second.reusable &&
++            mUnboundBuffers.size() < kMaxUnboundBuffers) {
++            mUnboundBuffers.push_back(buffer);
++            return;
++        }
++    }
+     VkEncoder* enc = (VkEncoder*)context;
+     enc->vkDestroyBuffer(device, buffer, pAllocator, true /* do lock */);
+ }
+@@ -6418,6 +6507,10 @@
+         // Finally, prune the wait/signal semaphores accordingly!
+         pruneWaitSemaphores(waitSemsToRemove, prunedSubmitInfos[i], currTssi, prunedWaitSemaphoreLists[i], prunedWaitDstStageMaskFlagLists[i], prunedTssis[i], prunedWaitSemaphoreValueLists[i]);
+         pruneSignalSemaphores(signalSemsToRemove, prunedSubmitInfos[i], currTssi, prunedSignalSemaphoreLists[i], prunedTssis[i], prunedSignalSemaphoreValueLists[i]);
++    }
++    if (fence != VK_NULL_HANDLE) {
++        auto it = info_VkFence.find(fence);
++        if (it != info_VkFence.end()) it->second.hostUsed = true;
+     }
+     lock.unlock();
+ 

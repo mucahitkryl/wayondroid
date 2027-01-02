@@ -186,6 +186,13 @@ GPU. Built by `scripts/gpu/build-gpu.sh` (staged in jniLibs).
   when it sleeps. Upstream sends a kumquat message for that, 25 to 34 per
   frame on a Galaxy S22. A guest driver without the patch still works: its
   messages ring the same futex.
+- **Fewer replies to wait for** (mesa patch 07): the host's fences are
+  sync_files, but kumquat's wait tried to `read()` them as eventfds, so an
+  imported fence never looked signalled. ANGLE could not reuse its present
+  fences, made new ones every frame and cleaned up hundreds when a window
+  closed. The wait is a `poll()` now. An imported payload is reset without
+  the host, and buffers ANGLE makes only to ask for their memory
+  requirements are kept and reused. Not measured on a phone yet.
 
 - **Older drivers** (Vulkan 1.1, e.g. the Galaxy S22's Adreno 730): the host
   backend submits through `vkQueueSubmit` when there is no `vkQueueSubmit2`
