@@ -36,6 +36,14 @@ void LineServer::emit(const std::string& event, const std::vector<std::string>& 
     std::string line = "*\t" + event;
     for (const auto& f : fields) line += "\t" + escape_line(f);
     write_out(line);
+    if (!in_debug_) return;
+    // A debug request may change what the app shows, e.g. by stopping a guest
+    const int client = out_fd_;
+    out_fd_ = app_fd_;
+    in_debug_ = false;
+    write_out(line);
+    in_debug_ = true;
+    out_fd_ = client;
 }
 
 void LineServer::handle_line(const std::string& line) {
@@ -74,12 +82,12 @@ void LineServer::serve_debug() {
     std::string line;
     char ch;
     while (line.size() < 65536 && read(c, &ch, 1) == 1 && ch != '\n') line += ch;
-    const int saved = out_fd_;
+    app_fd_ = out_fd_;
     out_fd_ = c;
     in_debug_ = true;
     if (!line.empty()) handle_line(line);
     in_debug_ = false;
-    out_fd_ = saved;
+    out_fd_ = app_fd_;
     close(c);
 }
 

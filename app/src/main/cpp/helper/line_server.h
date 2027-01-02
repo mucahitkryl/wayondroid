@@ -41,6 +41,7 @@ private:
     bool quit_ = false;
     int debug_fd_ = -1;
     bool in_debug_ = false;
+    int app_fd_ = -1; // the app's pipe while a debug request is served
 };
 
 // Sends one request line to a server's debug socket and prints the reply
