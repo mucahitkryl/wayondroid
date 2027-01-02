@@ -2,7 +2,7 @@
 
 Son güncelleme: 1 Ocak 2027. İlgili iş: [Issue #2](https://github.com/mucahitkryl/wayondroid/issues/2).
 
-Android 17 misafiri henüz açılmadı, çünkü ARM64 imajı yok. Aynı düzeni kullanan **Android 16 ARM64 imajı Galaxy S22'de root olmadan açılıyor**: ana ekran, Ayarlar ve internet çalışıyor. Bu belge eldeki imajları, motorda gereken değişiklikleri ve seçilen yolu anlatır.
+Android 17 misafiri henüz açılmadı. Hazır bir ARM64 imajı Aralık 2026 sonunda yayımlandı, sırada onu denemek var. Aynı düzeni kullanan **Android 16 ARM64 imajı Galaxy S22'de root olmadan açılıyor**: ana ekran, Ayarlar ve internet çalışıyor. Bu belge eldeki imajları, motorda gereken değişiklikleri ve seçilen yolu anlatır.
 
 ## İmaj kaynakları
 
@@ -11,6 +11,7 @@ Android 17 misafiri henüz açılmadı, çünkü ARM64 imajı yok. Aynı düzeni
 | Resmî Waydroid OTA | 13 | Var | Bugün kullandığımız imaj |
 | Resmî Waydroid kaynağı, `dev/lineage-23.2` | 16 | `waydroid_arm64_only` hedefi var | Hazır imaj yayımlanmıyor |
 | WayDroid-ATV kaynağı, `lineage-24.0` | 17 | `waydroid_arm64_only` hedefi var | Hazır imajlar yalnızca x86_64; ARM64 kendimiz derlenmeli |
+| [webOS-ports sürümleri](https://github.com/webOS-ports/waydroid-images/releases), 30 Aralık 2026 | 17 (LineageOS 24.2) | `waydroid_arm64_only` var (sistem 934 MB, vendor 91 MB, zip) | Google'sız ve Google'lı; test anahtarlarıyla imzalı userdebug derlemesi. Henüz denenmedi |
 | active-esl sürümü, 14 Eylül 2026 | 16 | Var (sistem 1,2 GB, vendor 88 MB) | i.MX8MM kartı için 2 GB RAM'e ayarlı "integration" derlemesi; yalnızca geliştirmede ara basamak |
 | Google GSI | 17 | Var | Koşulları yalnızca uyumluluk testine izin veriyor, dağıtılamaz; vendor bölümü yok |
 | redroid | 16 | Var | Çekirdek binder'ı bekleyen kapsayıcı imajı; grafik yolu bizimkinden farklı |
@@ -90,8 +91,21 @@ Galaxy S22'de, kurulu paketlere dokunmadan, geçici bir klasörde:
 
 Android 17 için bunlar yalnızca imajın doğru açıldığını gösterir. x86_64 imaj telefonda çalıştırılamaz; açılış ancak bir ARM64 imajla denenebilir.
 
+## Uzun kullanım testi
+
+Galaxy S22'de Android 16, 50 dakika boyunca yedi uygulama arasında gezildi (376 açılış), ardından 10 dakika ana ekranda bekletildi. Telefon USB'ye bağlıydı; pil tüketimi bu yüzden ölçülemedi.
+
+- **Kararlılık:** Takılma olmadı, hiçbir Android süreci yeniden başlamadı. Yalnızca bilinen `wpa_supplicant` çökmesi görüldü.
+- **Isı:** En çok 30,4 °C, ısı yavaşlatması yok.
+- **Kaydırma:** 89–105 FPS, süreyle düşmedi (ilk ölçüm 103, son ölçüm 100).
+- **Açık dosyalar:** Misafirin toplamı 13.090'dan 13.263'e çıktı; artışın çoğu ilk beş dakikada.
+- **Bellek:** `surfaceflinger` 37 MB'tan 132 MB'a doğrusal büyüdü, boşta büyümedi. Yığında 25.512 tane 4 KB'lık kuyruk bloğu vardı: ANGLE, çizim engellerinde kullandığı `VkEvent` nesnelerini sıfırlanacaklar listesine koyuyor ve bu yükte liste boşalmıyor. ANGLE'ın `useVkEventForImageBarrier` ve `useVkEventForBufferBarrier` özellikleri misafirde kapatıldı. Sonra 63 açılışta `surfaceflinger` 33 MB'ta, GPU köprüsü 152 MB'ta sabit kaldı. Ayar akıcılığı değiştirmedi; 120 Hz'te, her biri baştan açılan ikişer turda, özellikler açıkken ve kapalıyken: geçişler 72–94 ve 61–92, ana ekranda sayfa kaydırma 95–102 ve 96–99, Ayarlar'da kaydırma 101–114 ve 99–114 FPS. Telefon 37 °C iken geçişler 70–81 FPS'e düşüyor.
+- **Boşta işlemci:** Görüntü değişmezken yaklaşık 0,6 çekirdek. Ekran sürücüsü saniyede 120 yenileme sinyali göndermeyi sürdürüyor. Ayrıca motorun yakaladığı her sistem çağrısı, aynı süreçte bekleyen bütün Binder iş parçacıklarını uyandırıyor ([ayrıntı](rootless.md)). İkisi de henüz düzeltilmedi.
+- **Android 13:** Aynı ayarla 26,8 saniyede açıldı; GPU, ağ ve Ayarlar çalıştı. Bu açılışta `system_server` bir kez sensör hizmetine bağlanırken (`defaultServiceManager1_2`) çöktü ve kendiliğinden yeniden başladı. Saklanan eski çökme kayıtlarında bu imza yok. Ayarla ilgisi ve tekrarlanıp tekrarlanmadığı henüz bilinmiyor.
+- **Arayüzün yeniden başlaması:** Misafirde `stop; start` sonrasında `system_server` açılırken `android.display` iş parçacığında çöküyor ve döngüye giriyor. Eski uygulama süreçleri de kapanmadan kalıyor. Nedeni araştırılmadı; misafiri tümden yeniden başlatmak çalışıyor.
+
 ## Sıradaki adımlar
 
-1. Android 16'da uzun süreli kullanım; GPU köprüsünde beklemenin kısaltılması.
+1. GPU köprüsünde beklemenin kısaltılması; bekleyen Binder iş parçacıklarının boşuna uyanması; arayüz yeniden başlayınca oluşan `system_server` çökme döngüsü (aşağıda).
 2. Binder dondurma komutları ve bilinen eksikler.
-3. Android 17 ARM64 derlemesi ve aynı testler; Android 13 açılışının bozulmadığının kontrolü.
+3. Hazır Android 17 ARM64 imajıyla açılış ve aynı testler; Android 13 açılışının bozulmadığının kontrolü.

@@ -273,7 +273,11 @@ std::string rootless_rc(bool own_audio_hal, bool gpu, int ram_mb, bool own_apexd
 // check aborts.
 std::string waydroid_prop(int dpi, bool gpu, int ram_mb) {
     return std::string(gpu ? "ro.hardware.gralloc=vine\n" : "ro.hardware.gralloc=default\n") +
-           "ro.hardware.egl=angle\n" +
+           "ro.hardware.egl=angle\n"
+           // ANGLE keeps every VkEvent it used for a barrier until a command
+           // buffer resets it, which SurfaceFlinger's frames never lead to:
+           // it grew by 2 MB a minute. Plain pipeline barriers need none.
+           "debug.angle.feature_overrides_disabled=useVkEventForImageBarrier:useVkEventForBufferBarrier\n" +
            (gpu ? "ro.hardware.vulkan=gfxstream\nro.vendor.vine.gpu=1\nro.zygote.disable_gl_preload=true\n" : "ro.hardware.vulkan=lvp\n") +
            "sys.use_memfd=true\n" +
            // An image for a small board says so, and then has no split

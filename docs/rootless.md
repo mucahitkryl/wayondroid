@@ -134,6 +134,9 @@ to `/dev/binderfs` (`-b <dir>:/dev/binderfs`); it holds the `binder`,
 - A blocked read waits on {thread socket, signalfd(guest's unblocked
   signals)}. A pending signal sends `BW_CANCEL`; the ioctl returns `-EINTR`
   with `write_consumed` set, and libbinder's `talkWithDriver` retries.
+  Known cost: the kernel wakes every signalfd waiter of a process for any
+  signal in it, and each trapped syscall is a SIGSYS, so idle binder threads
+  wake for nothing (500 SIGSYS with 16 waiters: 8000 wakeups on the S22).
 - Sender pid/euid come in-band from tawcroot's identity and `--init` pid
   emulation.
 - Fds in an array (`BINDER_TYPE_FDA`, every HIDL handle) belong to the
